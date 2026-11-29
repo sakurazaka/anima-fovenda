@@ -9,6 +9,10 @@
 - **为什么**：0.2.10 用 `kind` 兼作注入开关，想让一条 `decision` 常在就只能把它改成 `relation`——分类被污染，而且事后查不出谁改的。
 - **新增审计**：改 `kind` / `tag` / `collapsed` / `pointerFor` / `inject` 都会写一行 `memory/field-log.jsonl`（at / id / changes）。
 - `test-rules.mjs` 补 6 条断言：默认不进 / inject 覆盖 kind / inject 压过 kind / 默认进 / pin 始终在 / 审计留痕。
+- **指针加了去向**：`target`（`文件#节`）+ `verifiedAt`，命令 `memctl set <id> --target … --verified`。
+  `check-open` 新增 `pointer_target`：指针没写 target、或目标文件不存在（**指针漂移**）就报。
+- **heat 头部报一行「未办：MEMO N 条」**：未决事项本来就住在 `MEMO.md`，这里只报数、不展开。
+- `ARCHITECTURE` 补 §7.6：一条记忆要到场只有四种路——显式、隐式（recall 命中）、异常（check-open 报）、回退（全文搜→问人）。外部通道自带的要求不必再抄进每轮纪律。
 
 ## 0.2.10 — 2026-11-29
 

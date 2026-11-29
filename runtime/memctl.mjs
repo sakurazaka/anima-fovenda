@@ -280,6 +280,24 @@ function inject(budget = 800, opts = {}) {
 // 2026-11-29：热层快照。为什么不每轮注入、也不每会话注入：
 //   每会话拉一次 → 成本随会话数**线性复计**；每轮注入 → 每轮都在刷旧条目，等于自己制造常驻。
 // 折中是「每晚生成一份文件」：一天付一次，会话开场读文件，成本不随窗数涨。
+// MEMO 里还开着的事（⬜ 未做 / 🟨 部分 / ⏸ 搁置）。2026-11-29：未决本来就在 MEMO，
+// 不必再建一套；heat 头部只报一个数，不展开——展开就又变成往热层塞情节。
+function memoOpenCount() {
+  try {
+    let txt = ''
+    try { txt = fs.readFileSync(P.memo, 'utf8') } catch { return null }
+    if (!txt) return null
+    let n = 0
+    for (const line of txt.split('\n')) {
+      if (!line.trim().startsWith('|')) continue
+      const cells = line.split('|').map((x) => x.trim())
+      const st = cells[cells.length - 2] || ''
+      if (/\u2b1c|\ud83c\udf38|\u23f8/.test(st)) n += 1
+    }
+    return n
+  } catch { return null }
+}
+
 function heat(budget = 800, outPath, opts = {}) {
   const b = selectBlock(budget, opts)
   const at = new Date().toLocaleString('sv-SE').slice(0, 16)
@@ -289,6 +307,7 @@ function heat(budget = 800, outPath, opts = {}) {
     '> 由 `memctl decay` 每晚顺手重写（22:10 那个任务里），也可以手动 `memctl heat`。',
     '> **别手改这里** —— 要改的是 `memory/decay.jsonl`，下次衰减会盖回来。',
     `> 生成：${at} · 预算 ${budget} 字 · ${b.lines.length} 条 · pin ${b.pinned.length} · ${mixOf(b.usedByImp) || '空'}`,
+    ...(memoOpenCount() === null ? [] : [`> 未办：MEMO ${memoOpenCount()} 条（他没拍板 / 没做完的；只报数，别展开）`]),
     '> 用法：认得出「有这件事」就够；细节用 `memctl find <词>` / `memctl search <词>` 找。',
     '> 装不下的条目不是丢了：全文在主文件或 full.jsonl，按关键词能找回。',
     '',
@@ -361,11 +380,11 @@ function setImp(id, nextImp, why) {
 // 2026-11-29：指针化要能改字段，否则只能手改 decay.jsonl（那就等于没有单一写入口）。
 // 只允许动这四个字段；正文、clarity、at 都不给改。
 function setFields(id, opts) {
-  if (!id) { console.error('用法: memctl set <id> [--kind K] [--tag T] [--untag] [--collapsed] [--uncollapse] [--pointer T] [--unpointer] [--inject|--no-inject|--inject-clear]'); process.exit(1) }
+  if (!id) { console.error('用法: memctl set <id> [--target 文件#节] [--verified] [--kind K] [--tag T] [--untag] [--collapsed] [--uncollapse] [--pointer T] [--unpointer] [--inject|--no-inject|--inject-clear]'); process.exit(1) }
   const rows = readJsonl(DECAY)
   const r = rows.find((x) => x.id === id)
   if (!r) { console.error('衰减层里没有这条：' + id); process.exit(1) }
-  const before = { kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor, inject: r.inject }
+  const before = { kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor, inject: r.inject, target: r.target, verifiedAt: r.verifiedAt }
   if (opts.kind) {
     const k = String(opts.kind)
     if (!KINDS.includes(k)) { console.error('kind 只能是：' + KINDS.join(' / ')); process.exit(1) }
@@ -378,6 +397,11 @@ function setFields(id, opts) {
   if (opts.unpointer) delete r.pointerFor
   else if (opts.pointer) r.pointerFor = String(opts.pointer)
   // 「要不要进热层」是独立问题，不再靠改 kind 表达
+  // 2026-11-29：指针要能自证去向——target 存「文件#节」，verified 只盖时间戳；
+  // 真正判漂移的是 check-open 去 stat 那个文件。
+  if (opts.untarget) delete r.target
+  else if (opts.target) r.target = String(opts.target)
+  if (opts.verified) r.verifiedAt = new Date().toISOString()
   if (opts['inject-clear']) delete r.inject
   else if (opts['no-inject']) r.inject = false
   else if (opts.inject === true || opts.inject === 'true') r.inject = true
@@ -394,6 +418,7 @@ function setFields(id, opts) {
   console.log('  collapsed  ' + before.collapsed + ' → ' + !!r.collapsed)
   console.log('  pointerFor ' + (before.pointerFor || '（无）') + ' → ' + (r.pointerFor || '（无）'))
   console.log('  inject     ' + (before.inject === undefined ? '（默认）' : before.inject) + ' → ' + (r.inject === undefined ? '（默认）' : r.inject))
+  console.log('  target     ' + (before.target || '（无）') + ' → ' + (r.target || '（无）') + (r.verifiedAt ? ' · 验证于 ' + String(r.verifiedAt).slice(0, 10) : ''))
 }
 
 function stats() {

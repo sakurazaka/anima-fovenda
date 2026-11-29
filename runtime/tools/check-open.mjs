@@ -107,6 +107,25 @@ const CHECKS = {
     }
   },
 
+  // 指针漂移：pointerFor 指的目标文件不见了（2026-11-29，三方评审的头号风险）
+  pointer_target: () => {
+    const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived' && r.pointerFor)
+    if (!rows.length) return { pass: true, detail: 'ok（没有指针条目）', how: null }
+    const root = path.dirname(P.memory)
+    const bad = []
+    for (const r of rows) {
+      if (!r.target) { bad.push(r.id + ' 没写 target'); continue }
+      const file = String(r.target).split('#')[0].trim()
+      const abs = path.isAbsolute(file) ? file : path.join(root, file)
+      if (!fs.existsSync(abs)) bad.push(r.id + ' → ' + file + ' 不存在')
+    }
+    return {
+      pass: bad.length === 0,
+      detail: bad.length ? bad.slice(0, 3).join('；') : 'ok（' + rows.length + ' 条指针目标都在）',
+      how: '文件挪了就更新：memctl set <id> --target "相对路径#节" --verified；指针指到旧位置等于没有指针',
+    }
+  },
+
   // 同一个 tag 超过 6 条，就该折成一条指针条目（2026-11-29 定），否则热层被同主题细条目吃满。
   tag_needs_pointer: () => {
     const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived')

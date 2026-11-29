@@ -186,5 +186,32 @@ runMem(['set', 't1', '--inject'])
 const fieldLog = fs.readFileSync(path.join(TEST_DATA, 'memory', 'field-log.jsonl'), 'utf8')
 ok(fieldLog.includes('"inject"') && fieldLog.includes('t1'), 'set --inject 写了 field-log')
 
+// ── 五、指针漂移（2026-11-29）────────────────────
+// 指针指到不存在的文件，等于没有指针。check-open 要能抓。
+const CO = path.join(here, 'check-open.mjs')
+const runCheck = () => spawnSync(NODE, [CO, '--json'], { encoding: 'utf8', env: { ...process.env, ANIMA_DATA: TEST_DATA } })
+const baseRow = (id, extra) => ({ id, at: nowIso, text: '【指针测试】' + id, imp: 4, kind: 'fact', clarity: 1, lastUsed: nowIso, state: 'active', ...extra })
+
+fs.writeFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'),
+  JSON.stringify(baseRow('p1', { pointerFor: 'x', target: 'memory/decay.jsonl' })) + '\n')
+let r = runCheck()
+let j = JSON.parse(r.stdout || '{}')
+let hit = (j.open || []).find((o) => o.key === 'pointer_target')
+ok(!hit, '指针目标存在时不报', JSON.stringify(hit || {}))
+
+fs.writeFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'),
+  JSON.stringify(baseRow('p2', { pointerFor: 'x', target: 'memory/不存在.md' })) + '\n')
+r = runCheck()
+j = JSON.parse(r.stdout || '{}')
+hit = (j.open || []).find((o) => o.key === 'pointer_target')
+ok(!!hit, '目标文件不存在时抓得到（指针漂移）', JSON.stringify(hit || {}))
+
+fs.writeFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'),
+  JSON.stringify(baseRow('p3', { pointerFor: 'x' })) + '\n')
+r = runCheck()
+j = JSON.parse(r.stdout || '{}')
+hit = (j.open || []).find((o) => o.key === 'pointer_target')
+ok(!!hit, '指针没写 target 也报', JSON.stringify(hit || {}))
+
 console.log(fail ? `\n有 ${fail} 条失败` : '\n全部通过')
 process.exit(fail ? 1 : 0)
