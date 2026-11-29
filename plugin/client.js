@@ -65,6 +65,7 @@ window.__ModuleLoader__.load({
         lead: '共 {n} 条，其中活跃 {active} 条、归档 {archived} 条；imp ≥ 4 的 {strong} 条永不自动归档，被读到会续命，久不读会掉清晰度。',
         lead2: '「距归档」列按 memctl 的规则算：clarity 掉到门槛、且满足年龄条件，才移出活跃层（仍在 decay 档，不再注入）。门槛是 max(0.1, 该档下限)：imp≤2 是 0.1（30 天）、imp3 是 0.15（90 天）、imp≥4 永不。现在会归档的是 {expiring} 条。',
         lead3: '左边那个数字可以改：imp 是我给的估计，估错了你直接调。改它有两个后果 —— 寿命（掉多快、会不会归档）和注入优先级（会挤占注入预算；本机是每天一次的自动化任务按 800 字注入，其他部署按自己的注入配置）。每次改动都记在 imp-log.jsonl。',
+        lead4: '内容列显示的是钩子（注入时真正吃到的那 20 来字），点一下展开全文；右上角小字是钩子字数。徽标：流水=event（不该待在衰减层的那类）、pin=每晚原样在场、#tag=指针化分组、折叠/指针=被一条指针条目代表。',
         loading: '读衰减层…',
         longLead: '只读。facts / self / voices 的正文；写入口仍然只走 pending.mjs / memctl.mjs。',
         longHow: '不会每轮自动注入。facts 是小文件、整本读，agent 在提方案/反驳前读；facts 不进索引。self / voices 进检索索引，recall 命中或自查时读。正常写法是待审页「收进长期」→ pending.mjs；这里只读，不提供编辑。',
@@ -334,6 +335,26 @@ window.__ModuleLoader__.load({
       '.sc-lv-decay{background:color-mix(in srgb,#c2410c 14%,transparent);color:#c2410c}',
       '.sc-lv-search{background:color-mix(in srgb,#0b8bb3 14%,transparent);color:#0b8bb3}',
       '.sc-lv-arch{background:color-mix(in srgb,#6b7280 14%,transparent);color:#6b7280}',
+      // 2026-11-29：衰减层现在要一眼看出「这条是什么」。钩子和全文是两个字段，
+      // 以前只渲染 text，于是注入吃的 short 在界面上根本看不见——审阅口径和注入口径分裂。
+      // 2026-11-29：等宽字体做中文徽标会难看（字宽不匀、字形发飘），换成系统中文栈；
+      // 并且按 kind 分色——以前七种 kind 全是同一块灰，等于没有区分。
+      '.sc-kind{display:inline-block;font:500 11px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.01em;padding:2px 7px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,#64748b 13%,transparent);color:#48566b}',
+      '.sc-k-decision{background:color-mix(in srgb,#2563eb 14%,transparent);color:#1d4ed8}',
+      '.sc-k-promise{background:color-mix(in srgb,#7c3aed 14%,transparent);color:#6d28d9}',
+      '.sc-k-preference{background:color-mix(in srgb,#0f9d8a 15%,transparent);color:#0b7f70}',
+      '.sc-k-correction{background:color-mix(in srgb,#c2410c 14%,transparent);color:#b13a0a}',
+      '.sc-k-relation{background:color-mix(in srgb,#db2777 14%,transparent);color:#be185d}',
+      '.sc-k-fact{background:color-mix(in srgb,#475569 15%,transparent);color:#3f4a5a}',
+      '.sc-k-inference{background:color-mix(in srgb,#0891b2 14%,transparent);color:#0e7490}',
+      '.sc-k-event{background:color-mix(in srgb,#b45309 15%,transparent);color:#92400e}',
+      '.sc-kind-tag{background:color-mix(in srgb,var(--sc-accent) 12%,transparent);color:var(--sc-accent)}',
+      '.sc-badges{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:5px}',
+      '.sc-tx-cell{white-space:pre-wrap;word-break:break-word}',
+      '.sc-tx-open{cursor:pointer}',
+      '.sc-tx-open:hover{color:var(--dsw-alias-brand-primary)}',
+      '.sc-tx-more{font-size:11px;color:var(--dsw-alias-label-secondary);margin-left:2px}',
+      '.sc-hooklen{font-size:10.5px;color:var(--dsw-alias-label-secondary);margin-top:2px}',
       '.sc-hot{color:var(--dsw-alias-state-warn-primary, #b58900);font-weight:600}',
       '.sc-note{margin-top:12px;font:11.5px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}',
       '.sc-note-bad{color:var(--dsw-alias-state-error-primary)}',
@@ -530,9 +551,24 @@ window.__ModuleLoader__.load({
       changelog: '改动史', docs: '设计', daily: '流水', rules: '工具规矩', flow: '流程',
     }
 
-    function SearchPage() {
+    function SearchPage(props) {
       const [q, setQ] = useState('')
       const [data, setData] = useState({ busy: false, rows: null, err: null })
+      const idx = (props && props.index) || null
+
+      // 索引年龄（2026-11-29）：索引只在定时任务里重建，「今天但还没到重建时间」的内容
+      // 不在任何块列表里。不把这件事显出来，人就会以为「没命中」是搜错了词。
+      const idxLine = (function () {
+        if (!idx) return null
+        if (!idx.builtAt) return '索引还没建：先在数据根跑一次 mem-index.py build --docs'
+        const when = String(idx.builtAt).slice(5, 16).replace('T', ' ')
+        if (!idx.stale) return '索引：' + when + ' · 与原始记录同步'
+        const ms = Number(idx.behindMs) || 0
+        const gap = ms < 3600000
+          ? Math.max(1, Math.round(ms / 60000)) + ' 分钟'
+          : ms < 86400000 ? Math.round(ms / 3600000) + ' 小时' : Math.round(ms / 86400000) + ' 天'
+        return '索引建于 ' + when + '，之后新写入的内容还差 ' + gap + ' 没进块 —— 下面命中会标注来源'
+      })()
 
       const run = function () {
         const query = q.trim()
@@ -549,6 +585,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'sc-page' },
         h(PageHeading, { name: 'search' }, COPY.search.title),
         h('p', { className: 'sc-lead' }, COPY.search.lead),
+        idxLine ? h('div', { className: idx && idx.stale ? 'sc-note sc-note-bad' : 'sc-note' }, idxLine) : null,
         h('div', { className: 'sc-searchbar' },
           h('input', {
             className: 'sc-input',
@@ -572,6 +609,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'sc-hit-head' }, r.head || ''),
                 h('span', { className: 'sc-when' }, String(r.score))),
               h('div', { className: 'sc-hit-body' }, r.snippet || ''),
+              r.note ? h('div', { className: 'sc-hit-path' }, '⚠ ' + r.note) : null,
               h('div', { className: 'sc-hit-path' }, r.path || ''))
           }))
           : null,
@@ -1152,6 +1190,9 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // kind 的中文短标：衰减层里 70 条 event 是流水，得一眼认出来（2026-11-29）
+    const KIND_ZH = { decision: '决定', promise: '承诺', preference: '偏好', correction: '纠正', relation: '关系', fact: '事实', inference: '推断', event: '流水' }
+
     function MemoryPage() {
       const [view, setView] = useState('decay')
       const [rows, setRows] = useState(null)
@@ -1159,6 +1200,8 @@ window.__ModuleLoader__.load({
       const [onlyExpiring, setOnlyExpiring] = useState(false)
       const [note, setNote] = useState(null)
       const [busyId, setBusyId] = useState(null)
+      // 哪些行展开成了全文（默认显示钩子 = 注入时看到的样子）
+      const [openIds, setOpenIds] = useState({})
 
       const loadRows = useCallback(function () {
         return loadFileLines('decay').then(function (lines) {
@@ -1245,6 +1288,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'sc-lead' }, fmt(COPY.memory.lead, { n: rows.length, active: activeRows.length, archived: archivedCount, strong: strong })),
           h('p', { className: 'sc-lead' }, fmt(COPY.memory.lead2, { expiring: expiring })),
           h('p', { className: 'sc-lead' }, COPY.memory.lead3),
+          h('p', { className: 'sc-lead' }, COPY.memory.lead4),
           h('div', { className: 'sc-dist' },
             h('div', { className: 'sc-dist-label' }, 'imp 分布 · 活跃 ' + activeRows.length + ' 条'),
             h('div', { className: 'sc-dist-bar' },
@@ -1276,6 +1320,10 @@ window.__ModuleLoader__.load({
               const imp = Number(r.imp) || 0
               const days = exitDays(r)
               const archived = r.state === 'archived'
+              const full = String(r.text || '')
+              const hook = String(r.short || '')
+              const isOpen = !!openIds[r.id]
+              const canOpen = !isOpen && hook.length > 0 && full.length > hook.length
               return h('tr', { key: r.id || g.i },
                 h('td', null, h('select', {
                   className: 'sc-imp-sel sc-imp-' + Math.min(5, Math.max(1, imp)),
@@ -1287,9 +1335,26 @@ window.__ModuleLoader__.load({
                   return h('option', { key: n, value: String(n) }, String(n))
                 }))),
                 h('td', { className: 'sc-mono' }, (Number(r.clarity) || 0).toFixed(2)),
-                h('td', null, r.text || ''),
+                h('td', null,
+                  h('div', { className: 'sc-badges' },
+                    r.kind ? h('span', { className: 'sc-kind sc-k-' + r.kind }, KIND_ZH[r.kind] || r.kind) : null,
+                    r.pin ? h('span', { className: 'sc-lv sc-lv-pin' }, 'pin') : null,
+                    r.tag ? h('span', { className: 'sc-kind sc-kind-tag' }, '#' + r.tag) : null,
+                    r.collapsed ? h('span', { className: 'sc-kind' }, '折叠') : null,
+                    r.pointerFor ? h('span', { className: 'sc-kind' }, '指针 → ' + r.pointerFor) : null),
+                  h('div', {
+                    className: 'sc-tx-cell' + (canOpen ? ' sc-tx-open' : ''),
+                    title: canOpen ? '点开看全文（' + full.length + ' 字）' : full,
+                    onClick: function () {
+                      if (!canOpen) return
+                      setOpenIds(function (m) { const n = Object.assign({}, m); n[r.id] = true; return n })
+                    },
+                  }, isOpen || !hook ? full : hook,
+                    canOpen ? h('span', { className: 'sc-tx-more' }, ' 展开') : null)),
                 h('td', { className: 'sc-when sc-src-cell' }, r.src || ''),
-                h('td', { className: 'sc-days ' + (archived ? 'sc-days-arch' : days == null ? 'sc-days-never' : days <= 7 ? 'sc-days-hot' : days <= 30 ? 'sc-days-warm' : 'sc-days-cool') }, archived ? '已归档' : days == null ? '永不' : days + ' 天'))
+                h('td', { className: 'sc-days ' + (archived ? 'sc-days-arch' : days == null ? 'sc-days-never' : days <= 7 ? 'sc-days-hot' : days <= 30 ? 'sc-days-warm' : 'sc-days-cool') },
+                  archived ? '已归档' : days == null ? '永不' : days + ' 天',
+                  hook ? h('div', { className: 'sc-hooklen' }, '钩 ' + hook.length + ' 字') : null))
             })))),
         logRows.length
           ? h('div', { className: 'sc-logbox' },
@@ -1626,7 +1691,7 @@ window.__ModuleLoader__.load({
             : h(AuditPanel, null),
         )
           : (tab === 'search'
-            ? h(SearchPage, null)
+            ? h(SearchPage, { index: state.index })
             : (tab === 'memo'
               ? h(MemoPage, null)
               : (tab === 'rules'

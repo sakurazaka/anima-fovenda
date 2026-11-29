@@ -95,6 +95,15 @@ DOCS = [
     (os.path.join(W, "docs", "MEMORY-PLAN.md"),      r"^##+ ",              "docs"),
 ]
 
+# 2026-11-29：docs/ 下别的文档以前根本没进索引 —— 跑图笔记（18KB）搜不到，
+# 而热层的指针正指着它。同 11-01 拆 ops-log 那次的教训一样：搬走了又搜不到。
+# 改成一个目录全收，以后往 docs/ 加文档不用再改代码。
+_DOC_SEEN = {os.path.normcase(os.path.abspath(p)) for p, _, _ in DOCS}
+for _p in sorted(glob.glob(os.path.join(W, "docs", "*.md"))):
+    if os.path.normcase(os.path.abspath(_p)) in _DOC_SEEN:
+        continue
+    DOCS.append((_p, r"^##+ ", "docs"))
+
 # 日记是可选目录：有几本索引几本，不假设文件名，也不假设一定存在。
 DIARY_DIR = os.path.join(W, "memory", "diary")
 if os.path.isdir(DIARY_DIR):
@@ -358,7 +367,11 @@ def build(do_docs=True, do_sessions=True):
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(tokens, user_tokens, content='chunks', content_rowid='id');
     """)
     if do_docs:
-        con.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE src IN ('doc','raw'))")
+        # 2026-11-29：FTS 与 chunks 会错位——chunks 的 id 是 INTEGER PRIMARY KEY（没有 AUTOINCREMENT），
+        # 删掉末尾的行之后新插入会**复用同一个 id**。以前这里只删 doc/raw 的 FTS 行，decay 的行被删了却没删 FTS，
+        # 于是新 decay 条目顶替旧 id 时，FTS 里还挂着旧内容的词表 —— 检索会返回风马牛不相及的条目
+        # （实测：查「雨夜便利店」命中了一条讲人格的话）。
+        con.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE src IN ('doc','decay','raw'))")
         con.execute("DELETE FROM chunks WHERE src IN ('doc','decay','raw')")
     rows = []
     if do_docs:
@@ -381,6 +394,9 @@ def build(do_docs=True, do_sessions=True):
         [(s, l, p, h, b, tokenize(b), utok) for (s, l, p, h, b, utok) in rows])
     # 只把这次新增的 rowid 灌进 FTS；保留下来的旧 session 行已有 FTS，不能全表重灌。
     con.execute("INSERT INTO chunks_fts(rowid, tokens, user_tokens) SELECT id, tokens, user_tokens FROM chunks WHERE id > ?", (max_id,))
+    # 兜底：不论上面删得干不干净，重建一次倒排，保证 FTS 每一行都对得上 chunks 的同一条。
+    # 12k 行的 rebuild 只要零点几秒，换来「检索结果不会是别人家的词」。
+    con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
     con.commit()
     n = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
     con.close()
@@ -460,7 +476,7 @@ def raw_recent(q, k=3):
     if exact_cands:
         cands = exact_cands
     out = []
-    for hits, exact, ts, name, kind, r, text in cands[:max(1, min(2 if not exact_cands else 1, k))]:
+    for hits, exact, ts, name, kind, r, text in cands[:max(1, min(3 if not exact_cands else 2, k))]:
         stamp = raw_stamp(r)
         session = str(r.get("session") or "")[:8]
         source = str(r.get("source") or "")
@@ -470,6 +486,53 @@ def raw_recent(q, k=3):
             "src": "raw", "layer": "raw", "path": "memory/raw/" + name,
             "head": head, "score": -1.0, "score_raw": -1.0,
             "snippet": body.replace("\n", " ")[:180],
+        })
+    return out
+
+
+def raw_today_tail(k=3):
+    """索引落后 + 关键词没命中时的兜底：给今天 raw 里最后几条原话。
+
+    为什么需要：问「今天聊了什么」这类问题，词面跟内容没有交集，
+    关键词兜底永远命中不了，于是界面上就是空的 —— 而内容明明就在今天的 raw 里。
+    这里按时间给，并标注来源，避免被误当成语义检索结果。
+    """
+    if not os.path.isdir(RAW_DIR):
+        return []
+    today = datetime.date.today().isoformat()
+    path = os.path.join(RAW_DIR, today + ".jsonl")
+    if not os.path.exists(path):
+        return []
+    rows = []
+    try:
+        with open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip().lstrip("\ufeff")
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if r.get("kind") not in ("user", "assistant"):
+                    continue
+                text = str(r.get("text") or "").strip()
+                if len(text) < 2:
+                    continue
+                rows.append((r, text))
+    except Exception:
+        return []
+    out = []
+    for r, text in rows[-max(1, k):]:
+        stamp = raw_stamp(r)
+        session = str(r.get("session") or "")[:8]
+        kind = str(r.get("kind"))
+        head = (kind + " · " + stamp[:16] + ((" · " + session) if session else "")).strip()
+        out.append({
+            "src": "raw", "layer": "raw", "path": "memory/raw/" + today + ".jsonl",
+            "head": head, "score": -1.0, "score_raw": -1.0,
+            "note": "索引未含今天，这条按时间给（不是语义命中）",
+            "snippet": text.replace("\n", " ")[:180],
         })
     return out
 
@@ -511,23 +574,48 @@ def recall(q, k=5):
             clean.append(t2)
     if not clean:
         print("[]"); return
-    match = " OR ".join('"' + t.replace('"', '""') + '"' for t in clean)
+    # 2026-11-29：三段式（短语 → AND → OR）。以前只有 OR，碎片一多就被短文档淹没：
+    # 实测「雨夜便利店」这条精确短语被挤到第 25 位，前面全是沾了一个字的短条目。
+    def qexpr(terms, mode):
+        if mode == 'phrase':
+            return '"' + ' '.join(t.replace('"', '""') for t in terms) + '"'
+        quoted = ['"' + t.replace('"', '""') + '"' for t in terms]
+        return (' ' + mode + ' ').join(quoted)
     # 2026-11-07：加层权重。bm25 是负数（越负越相关），所以 ×1.3 是提权、×0.95 是压后。
     # 为什么加：日记 110 块、会话 474 块，体量大的层关键词密度高，会把 voices / self / rules
     # 这些"规范层"挤到第 2-3 位；而查"他的原话 / 我犯过的错"时，规范层才是权威。
-    sql = """SELECT c.src, c.layer, c.path, c.head, c.body,
+    sql = """SELECT c.id, c.src, c.layer, c.path, c.head, c.body,
                     bm25(chunks_fts, 1.0, 3.0) AS s,
                     bm25(chunks_fts, 1.0, 3.0) * CASE c.layer
-                        WHEN 'voices' THEN 1.3 WHEN 'self' THEN 1.3 WHEN 'rules' THEN 1.3
-                        WHEN 'raw' THEN 0.85
-                        WHEN 'diary' THEN 0.95 WHEN 'session' THEN 0.95
+                        WHEN 'voices' THEN 1.4 WHEN 'self' THEN 1.4 WHEN 'rules' THEN 1.4
+                        WHEN 'docs' THEN 1.35
+                        WHEN 'decay' THEN 1.05
+                        WHEN 'raw' THEN 0.75
+                        WHEN 'diary' THEN 0.95 WHEN 'session' THEN 0.85
                         ELSE 1.0 END AS ws
              FROM chunks_fts f JOIN chunks c ON c.id=f.rowid
              WHERE chunks_fts MATCH ?
              ORDER BY ws
              LIMIT ?"""
+    stages = [('phrase', qexpr(clean, 'phrase'))]
+    if len(clean) > 1:
+        stages.append(('and', qexpr(clean, 'AND')))
+    stages.append(('or', qexpr(clean, 'OR')))
+
+    rows = []
+    stage_of = {}
+    seen = set()
     try:
-        rows = con.execute(sql, (match, k)).fetchall()
+        for name, expr in stages:
+            if len(rows) >= k:
+                break
+            for r in con.execute(sql, (expr, k)).fetchall():
+                key = (r[3], r[4])
+                if key in seen:
+                    continue
+                seen.add(key)
+                stage_of[key] = name
+                rows.append(r)
     except sqlite3.Error as e:
         # 兜底：万一还有别的字符把语法弄坏，别把 traceback 丢给上层（那里面带本机绝对路径）
         con.close()
@@ -536,16 +624,24 @@ def recall(q, k=5):
         return
     con.close()
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
-    out = [{"src": r[0], "layer": r[1], "path": r[2], "head": r[3],
-            "score": round(r[6], 2), "score_raw": round(r[5], 2),
-            "snippet": r[4].replace("\n", " ")[:180]} for r in rows]
+    out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
+            "score": round(r[7], 2), "score_raw": round(r[6], 2),
+            "stage": stage_of.get((r[3], r[4]), '?'),
+            "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     if index_stale():
-        extra = raw_recent(q, min(3, k))
+        extra = raw_recent(q, min(4, k))
         if extra:
+            # 2026-11-29：以前把最近 raw 拼在**前面**再截到 k，结果白天几乎永远 index_stale，
+            # 「找回三个月前那条」被今天刚说的一句话挤掉——历史被当下淹没。
+            # 现在：历史结果优先，最近的 raw 只填空位，最多 2 条。
             seen = {(r["path"], r["head"]) for r in out}
-            out = [r for r in extra if (r["path"], r["head"]) not in seen] + out
-            out = out[:k]
+            extra = [r for r in extra if (r["path"], r["head"]) not in seen][:2]
+            out = (out + extra)[:k]
+        elif not out:
+            # 2026-11-29：词面完全没交集（「今天聊了什么」这类），关键词兜底永远命中不了。
+            # 这时按时间给今天最后几条，并标 note —— 宁可给几条带标注的原文，也别返回空。
+            out = raw_today_tail(min(3, k))
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 

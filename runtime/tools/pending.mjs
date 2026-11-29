@@ -28,6 +28,10 @@ const TYPES = new Set(['事实', '偏好', '承诺', '推断'])
 
 // 长期层的三个去处。fact 是有小节的结构化 bullets —— 所以「收进 facts」不是 append，
 // 是插到正确小节里；voices 是表格；self 是有日期的 bullets。
+// 2026-11-29：memctl 有了准入闸（event 不进衰减层），待审的类型要映射成真 kind。
+const KIND_BY_TYPE = { 承诺: 'promise', 偏好: 'preference', 事实: 'fact', 推断: 'inference' }
+const kindOfType = (t) => KIND_BY_TYPE[String(t || '').trim()] || 'fact'
+
 const SECTIONS = {
   facts: { file: () => path.join(W, 'memory', 'facts.md'), def: '关于他', kind: 'bullets' },
   self: { file: () => path.join(W, 'memory', 'self', 'self.md'), def: '我学到的', kind: 'bullets-dated' },
@@ -171,7 +175,7 @@ function whoami(opt) {
   return by
 }
 
-function decide(id, status, reason, imp, by) {
+function decide(id, status, reason, imp, by, extra = {}) {
   withLock(() => {
     const rows = read()
     const r = rows.find((x) => x.id === id)
@@ -183,7 +187,10 @@ function decide(id, status, reason, imp, by) {
       const suggested = Number(r.imp) || 3
       const finalImp = Number(imp) || suggested
       if (!Number.isInteger(finalImp) || finalImp < 1 || finalImp > 5) { console.error('--imp 只能是 1-5 的整数'); process.exit(1) }
-      const args = [MEMCTL, 'add', r.text, '--imp', String(finalImp), '--src', 'pending', '--kind', r.type === '承诺' ? 'promise' : 'event', '--from-pending']
+      const args = [MEMCTL, 'add', r.text, '--imp', String(finalImp), '--src', 'pending', '--kind', kindOfType(r.type), '--from-pending',
+        ...(extra.tag ? ['--tag', String(extra.tag)] : []),
+        ...(extra.pointer ? ['--pointer', String(extra.pointer)] : []),
+      ]
       execFileSync(process.execPath, args, { stdio: 'inherit' })
       r.decidedImp = finalImp
       logImp(r, suggested, finalImp, by, 'pending accept')
@@ -261,7 +268,7 @@ function sections(target) {
   }
 }
 
-function routeTo(id, target, section, imp, wording, by) {
+function routeTo(id, target, section, imp, wording, by, extra = {}) {
   const cfg = SECTIONS[target]
   if (!cfg) { console.error('--to 只能是：' + Object.keys(SECTIONS).join(' / ')); process.exit(1) }
   withLock(() => {
@@ -311,7 +318,10 @@ function routeTo(id, target, section, imp, wording, by) {
     // 2026-11-11：进 decay 的副本带上回指（源文件 + 行号），派生层不再像第二个主文件
     const ref = path.basename(file) + ':' + (at + 1)
     execFileSync(process.execPath,
-      [MEMCTL, 'add', text, '--imp', String(finalImp), '--src', 'pending', '--kind', r.type === '承诺' ? 'promise' : 'event', '--ref', ref, '--from-pending'],
+      [MEMCTL, 'add', text, '--imp', String(finalImp), '--src', 'pending', '--kind', kindOfType(r.type), '--ref', ref, '--from-pending',
+        ...(extra.tag ? ['--tag', String(extra.tag)] : []),
+        ...(extra.pointer ? ['--pointer', String(extra.pointer)] : []),
+      ],
       { stdio: 'inherit' })
   } catch (error) {
     fs.copyFileSync(bak, file)
@@ -351,8 +361,8 @@ for (let i = 1; i < rest.length; i += 2) {
 if (cmd === 'add') add(rest[0], opt)
 else if (cmd === 'list') list(rest.includes('--all'))
 else if (cmd === 'sections') sections(opt.to)
-else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.section, Number(opt.imp), opt.wording, whoami(opt))
-else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt))
+else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.section, Number(opt.imp), opt.wording, whoami(opt), { tag: opt.tag, pointer: opt.pointer })
+else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt), { tag: opt.tag, pointer: opt.pointer })
 else if (cmd === 'reject') decide(rest[0], 'rejected', opt.reason, 0, whoami(opt))
 else if (cmd === 'stats') stats()
-else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] / reject <id> --reason "…" --by owner / stats')
+else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / stats')

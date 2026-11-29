@@ -7,12 +7,12 @@
 //
 // 2026-11-14：以前直接继承当前环境跑，只要设过 ANIMA_DATA（README 要求的部署方式），
 // 这脚本就会往**真实队列**里写一条「自检用」。现在强制隔离到 mkdtemp，跑完删除。
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { rate, floor, exitAge, TOUCH_GAIN, shouldArchive } from '../memctl.mjs'
+import { rate, floor, exitAge, TOUCH_GAIN, shouldArchive, shortFor, HOOK_MAX, PIN_LIMIT } from '../memctl.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const NODE = process.execPath
@@ -44,6 +44,16 @@ ok(exitAge(5) === Infinity && exitAge(4) === Infinity, 'imp≥4 永不自动出�
 ok(exitAge(3) === 90, 'imp=3 要 90 天没被读才出局')
 ok(exitAge(2) === 30, 'imp≤2 30 天')
 ok(TOUCH_GAIN === 0.15, '读取续命 +0.15')
+
+// ── 钩子（2026-11-29）：老条目压成一句话，原文不动 ──────────
+ok(HOOK_MAX === 20, '钩子长度 20 字')
+ok(shortFor('短句。') === '短句。', '短句不截')
+const longText = '架構層は一時停止していたが、十一月に再開した。理由は公式が使えないから。'
+const hook = shortFor(longText)
+ok(hook.length <= HOOK_MAX + 1, '长句截到 20 字左右', 'got ' + hook.length + '：' + hook)
+ok(/[。．.！!？?；;、，,]$|…$/.test(hook), '截在标点或省略号上，不硬切', 'got ' + hook)
+ok(shortFor('') === '', '空串安全')
+ok(PIN_LIMIT === 10, 'pin 上限 10 条')
 
 // 模拟：imp5 连续衰减 200 天，不能掉出可见范围
 const decay = (imp, days) => {
@@ -100,6 +110,53 @@ if (id) {
 } else {
   ok(false, '拿不到刚入队的 id')
 }
+
+// ── 三、准入闸（2026-11-29）─────────────────────
+// 为什么要有这一段：那条规则（衰减层只装结论）11-24 就写下来过，
+// 但入口从没执行，结果 115 条活跃里 70 条是流水。规则不进测试，就等于没写。
+const memctl = path.join(here, '..', 'memctl.mjs')
+// 用 spawnSync 而不是 execFileSync：告警走 stderr，成功时 execFileSync 拿不到它
+const runMem = (args) => {
+  const r = spawnSync(NODE, [memctl, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ANIMA_DATA: TEST_DATA },
+  })
+  return { code: r.status === null ? 1 : r.status, out: String(r.stdout || "") + String(r.stderr || "") }
+}
+
+ok(!/^\d{4}-/.test(shortFor('2026-11-01 | 称呼统一：叫他「父亲大人」，不再用「主人」')), '钩子不再以日期开头')
+ok(shortFor('2026-11-01 | 称呼统一：叫他「父亲大人」').startsWith('称呼统一'), '钩子从正文开始截')
+
+const ev = runMem(['add', '今天把某个脚本改了', '--by', 'owner', '--kind', 'event'])
+ok(ev.code !== 0 && /准入闸/.test(ev.out), 'kind=event 被拒', ev.out.trim().slice(0, 80))
+
+const noKind = runMem(['add', '没写 kind 的条目', '--by', 'owner'])
+ok(noKind.code !== 0, '不写 kind 被拒（默认 event）', 'code=' + noKind.code)
+
+const goodKind = runMem(['add', '【测试】判断句一条', '--by', 'owner', '--kind', 'decision', '--imp', '3'])
+ok(goodKind.code === 0 && /已记/.test(goodKind.out), 'kind=decision 收下', goodKind.out.trim())
+
+const dated = runMem(['add', '2026-11-29 | 【测试】日期开头的结论', '--by', 'owner', '--kind', 'decision'])
+ok(dated.code === 0 && /像流水/.test(dated.out), '日期开头只告警、不拒', dated.out.trim().slice(0, 80))
+
+// accept 透传 tag / pointer（2026-11-29）：指针条目要能照规矩走待审，不再只能 --by owner 手建。
+// 需要 memctl 与 paths 也在测试根里，pending accept 会在 DATA 下找它们。
+fs.mkdirSync(path.join(TEST_DATA, 'tools'), { recursive: true })
+fs.copyFileSync(path.join(here, 'paths.mjs'), path.join(TEST_DATA, 'tools', 'paths.mjs'))
+fs.copyFileSync(path.join(here, '..', 'memctl.mjs'), path.join(TEST_DATA, 'memctl.mjs'))
+const queued = run(['add', '【测试】带指针字段那条 ' + stamp, '--type', '事实', '--src', 'test-rules.mjs'])
+const qid = (queued.out.match(/p[a-z0-9]+/) || [])[0]
+const acc = qid ? run(['accept', qid, '--by', 'owner', '--imp', '4', '--tag', 'draw', '--pointer', 'draw']) : { code: 1, out: '' }
+ok(acc.code === 0, '待审收下能带 --tag / --pointer', String(acc.out).trim().slice(0, 80))
+let got = null
+try {
+  const rows = fs.readFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  got = rows.filter((r) => r.tag === 'draw')[0] || null
+} catch (e) { got = null }
+ok(got && got.pointerFor === 'draw' && got.kind === 'fact', '两个字段真的落到 decay 记录上', JSON.stringify(got && { tag: got.tag, pointerFor: got.pointerFor, kind: got.kind }))
+
+const heatOut = runMem(['heat', '--budget', '400', '--out', path.join(TEST_DATA, 'heat-test.md')])
+ok(heatOut.code === 0 && fs.existsSync(path.join(TEST_DATA, 'heat-test.md')), 'heat 能写出快照文件', heatOut.out.trim())
 
 console.log(fail ? `\n有 ${fail} 条失败` : '\n全部通过')
 process.exit(fail ? 1 : 0)

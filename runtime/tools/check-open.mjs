@@ -78,6 +78,52 @@ const CHECKS = {
       how: 'node tools/pending.mjs list；重复的扔一条，理由写「重复」',
     }
   },
+  // 2026-11-29：衰减层只装结论，不装流水。实测曾到 61%（70/115 活跃是 kind=event）。
+  decay_event_ratio: () => {
+    // 热层视角（2026-11-29）：只算 imp≥3 的活跃条目——imp≤2 不进注入，只是排队等归档，
+    // 拿它们算比例会一直红，逼人去动本来无害的东西。
+    const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived' && Number(r.imp) >= 3)
+    const ev = rows.filter((r) => r.kind === 'event')
+    const pct = rows.length ? Math.round((ev.length / rows.length) * 100) : 0
+    return {
+      pass: pct <= 30,
+      detail: `热层（imp≥3）${rows.length} 条里 event ${ev.length} 条（${pct}%，门槛 30%）`,
+      how: '能改变行为的改写成判断句（去掉日期头 + 换 kind）；其余 memctl imp <id> --imp 2 或等归档；过程记录写 CHANGELOG.md',
+    }
+  },
+
+  // 正文或钩子以日期开头 = 流水的手写体。钩子尤其糟：20 字预算全花在「2026-11-01 | 」上。
+  decay_date_headed: () => {
+    // 同样只看热层：imp≤2 拿着日期开头的旧条目是在等归档，不该天天报。
+    // 只盯「流水混进热层」：imp≥3 且 kind=event 又带日期前缀的。结论类条目带日期是合法的，
+    // 不该为了让检查变绿去改正文（2026-11-29：清洗后 9 条 imp≥3 带日期条目全是 fact/decision）。
+    const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived' && Number(r.imp) >= 3 && r.kind === 'event')
+    const D = /^\d{4}[-./]\d{1,2}([-./]\d{1,2})?\s*[|｜·:：]/
+    const bad = rows.filter((r) => D.test(String(r.text || '').trim()) || (r.short && D.test(r.short)))
+    return {
+      pass: bad.length <= 3,
+      detail: bad.length ? `${bad.length} 条正文或钩子以日期开头：` + bad.slice(0, 3).map((r) => r.id).join(', ') : 'ok',
+      how: '正文改写成判断句；钩子用 memctl condense --older-than 99999 --fix 重算',
+    }
+  },
+
+  // 同一个 tag 超过 6 条，就该折成一条指针条目（2026-11-29 定），否则热层被同主题细条目吃满。
+  tag_needs_pointer: () => {
+    const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived')
+    const byTag = new Map()
+    const ptr = new Set(rows.filter((r) => r.pointerFor).map((r) => r.pointerFor))
+    for (const r of rows) {
+      if (!r.tag || r.collapsed) continue
+      if (!byTag.has(r.tag)) byTag.set(r.tag, [])
+      byTag.get(r.tag).push(r)
+    }
+    const fat = [...byTag.entries()].filter(([t, list]) => list.length > 6 && !ptr.has(t))
+    return {
+      pass: fat.length === 0,
+      detail: fat.length ? fat.map(([t, l]) => `${t} ${l.length} 条`).join(' / ') + '（没有同 tag 的指针条目）' : 'ok',
+      how: '细条目标 collapsed + tag，指针条目用 pointerFor 指回该 tag（指针走待审，不直接 memctl add）',
+    }
+  },
 }
 
 // ── 子命令 ──────────────────────────────────────────────

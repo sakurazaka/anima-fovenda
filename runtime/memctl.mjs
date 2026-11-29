@@ -41,6 +41,15 @@ export const floor = (imp) => (imp >= 4 ? 0.4 : imp === 3 ? 0.15 : 0)
 export const exitAge = (imp) => (imp >= 4 ? Infinity : imp === 3 ? 90 : 30)
 // 读取时续命
 export const TOUCH_GAIN = 0.15
+// pin 上限：热层是稀缺资源，什么都想 pin 等于没有热层
+export const PIN_LIMIT = 10
+
+// 2026-11-29 准入闸：衰减层只收「以后会改变行为」的结论。
+// 规则 11-24 就写下了，但入口从没执行过 —— 实测 115 条活跃里 70 条 kind=event（流水），占 61%。
+// 规则不进代码，就只是文档。
+export const KINDS = ['decision', 'promise', 'preference', 'correction', 'relation', 'fact', 'inference']
+// 「2026-11-29 | …」这种开头是流水的手写体，不是结论。只告警不拦（拦了会挡掉合法的日期引用）
+export const DATE_HEAD = /^\d{4}[-./]\d{1,2}([-./]\d{1,2})?\s*[|｜·:：]/
 
 // 衰减一步后的 clarity（只算数值，不改状态）
 export const nextClarity = (r) => Math.max(floor(r.imp), Number(r.clarity) - rate(r.imp))
@@ -58,7 +67,7 @@ export function shouldArchive(r, now = Date.now()) {
 }
 const ageDays = (r) => (Date.now() - new Date(r.lastUsed || r.at).getTime()) / 86400000
 
-function add(text, { imp = 2, src = 'manual', kind = 'event', ref = null, by = null, fromPending = false } = {}) {
+function add(text, { imp = 2, src = 'manual', kind = 'event', ref = null, by = null, fromPending = false, tag = null, pointer = null } = {}) {
   // 2026-11-22 软闸：衰减层是「热层」（会被注入），进它必须经过待审，或他本人点头。
   // 为什么不是硬闸：他明说「这条特别」时还要能直接记；堵死会把这条路也堵掉。
   const who = String(by || '').trim()
@@ -72,9 +81,27 @@ function add(text, { imp = 2, src = 'manual', kind = 'event', ref = null, by = n
     err.code = 'ANIMA_GATE'
     throw err
   }
+  // 准入闸（2026-11-29）：kind 不在白名单就拒。过程记录去 CHANGELOG，别占热层。
+  const k = String(kind || '').trim()
+  if (!KINDS.includes(k)) {
+    const err = new Error(
+      '拒绝：kind=' + (k || '(空)') + ' 不进衰减层（2026-11-29 准入闸）。\n' +
+      '  能进的就这几种：' + KINDS.join(' / ') + '\n' +
+      '  过程记录（今天改了什么、跑了什么）→ 写 CHANGELOG.md，不记这里\n' +
+      '  拿不准要不要记 → 投待审：node tools/pending.mjs add "…" --type 事实|偏好|承诺|推断 --src "来源"',
+    )
+    err.code = 'ANIMA_KIND'
+    throw err
+  }
+  if (DATE_HEAD.test(String(text || '').trim())) {
+    console.error('⚠ 正文以日期开头，像流水。衰减层要判断句：「改人格先问」而不是「2026-11-29 改了人格」。')
+  }
   const at = new Date().toISOString()
   const rec = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, text, imp, src, kind, clarity: 1.0, lastUsed: at, state: 'active' }
   if (ref) rec.ref = String(ref)   // 派生层回指：这条是从哪个主文件的哪一处来的（2026-11-11）
+  // 指针化（2026-11-29）：tag 是同主题分组的钥匙，pointerFor 说明「我代表哪个 tag」。
+  if (tag) rec.tag = String(tag)
+  if (pointer) rec.pointerFor = String(pointer)
   append(FULL, { ...rec, archivedAt: at })          // 先归档，永不丢
   append(DECAY, rec)                                 // 再进衰减层
   return rec
@@ -82,7 +109,7 @@ function add(text, { imp = 2, src = 'manual', kind = 'event', ref = null, by = n
 
 function decay() {
   const st = (() => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return {} } })()
-  if (st.lastRun === today()) { console.log('今天已经衰减过'); return }
+  if (st.lastRun === today()) { console.log('今天已经衰减过（热层快照仍重写一次）'); heat(800); return }
   const rows = readJsonl(DECAY)
   const out = []
   let faded = 0
@@ -101,6 +128,9 @@ function decay() {
   writeJsonl(DECAY, out)
   fs.writeFileSync(STATE, JSON.stringify({ lastRun: today() }))
   console.log(`衰减完成：${rows.length} 条 → 归档 ${faded} 条（仍在 decay 档，不再注入）`)
+  // 衰减完顺手重写热层快照（2026-11-29）：这样「今晚该记得的事」每天自然更新一份，
+  // 不需要额外的定时任务，也不会每个会话各拉一遍。
+  heat(800)
 }
 
 // 2026-11-07：注入排序加「新近性 + 每档配额」。
@@ -121,15 +151,57 @@ function scoreOf(r, now = Date.now()) {
   return (Number(r.imp) || 0) * (Number(r.clarity) || 0) * (1 + freshness(r, now))
 }
 
-function inject(budget = 800) {
-  // 2026-11-28 修：这里以前是 readJsonl(DECAY).filter(非归档)，然后又把这个结果整个写回文件，
-  // 于是每跑一次 inject，归档条目就从 decay.jsonl 里被物理删掉——「归档不删除、可恢复」形同虚设
-  // （11-28 19:35 那次就删掉了 22 条）。现在整份读进来，只在写回时改被读到的条目。
+// 钩子：一句话认得出「有这件事」，细节留给主文件 / full.jsonl。
+// 截到标点为止，不硬切——硬切出来的断头句比没钩子更难认。
+export const HOOK_MAX = 20
+// 2026-11-29：钩子只有 20 字，实测 105 条里有 33 条把预算花在「2026-11-01 | 」上，
+// 钩子变成「只知道有这么一天」。先剥日期前缀再截。
+const DATE_PREFIX = /^\d{4}[-./]\d{1,2}([-./]\d{1,2})?\s*[|｜·:：]\s*/
+export function shortFor(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim()
+  const body = s.replace(DATE_PREFIX, '')
+  const src = body || s
+  if (src.length <= HOOK_MAX) return src
+  const head = src.slice(0, HOOK_MAX + 8)
+  const cut = head.search(/[。．.！!？?；;、，,]/)
+  if (cut > 6) return head.slice(0, cut + 1)
+  return src.slice(0, HOOK_MAX) + '…'
+}
+
+// 归档层的新陈代谢：老条目压成钩子，原 text 一个字都不动（非破坏，删掉 short 就恢复）
+function condense(olderThanDays = 30, opts = {}) {
+  const rows = readJsonl(DECAY)
+  let done = 0, skipped = 0
+  const out = rows.map((r) => {
+    if (r.state === 'archived') return r
+    if (r.pin) { skipped += 1; return r }          // pin 的永不简化
+    if (r.short) {
+      // --fix：钩子里只有日期、认不出内容的，重算一条（只动 short，正文一个字不改）
+      if (!opts.fix || !DATE_HEAD.test(r.short)) { skipped += 1; return r }
+      done += 1
+      return { ...r, short: shortFor(r.text) }
+    }
+    const age = (Date.now() - new Date(r.at).getTime()) / 86400000
+    if (age < olderThanDays) { skipped += 1; return r }
+    done += 1
+    return { ...r, short: shortFor(r.text) }
+  })
+  writeJsonl(DECAY, out)
+  console.log(`压缩完成：${done} 条${opts.fix ? '重算/新加' : '加'}钩子 · ${skipped} 条跳过（未到期 / 已有钩子 / pin）`)
+}
+
+// 选条目：pin 第零遍 → 守配额第一遍 → 放宽第二遍。
+// 拆出来给两处共用（inject 打印 / heat 写文件）——两套选择逻辑一旦分叉，
+// 文件里的热层和当场打印的热层就会慢慢不一样。
+function selectBlock(budget = 800) {
   const rowsAll = readJsonl(DECAY)
   const all = rowsAll.filter((r) => r.state !== 'archived')
   const now = Date.now()
-  const rows = all
-    .filter((r) => r.clarity > 0.1 && (TIER_CAP[r.imp] ?? 0) > 0)
+  const eligible = all.filter((r) => r.clarity > 0.1 && (TIER_CAP[r.imp] ?? 0) > 0)
+  // collapsed 的条目：被同 tag 的指针代表了，就不再单独占位
+  const pointerTags = new Set(all.filter((r) => r.pointerFor).map((r) => r.pointerFor))
+  const rows = eligible
+    .filter((r) => !(r.collapsed && pointerTags.has(r.tag)))
     .sort((a, b) => scoreOf(b, now) - scoreOf(a, now))
 
   const out = []
@@ -137,10 +209,16 @@ function inject(budget = 800) {
   const usedByImp = {}
   let used = 0
 
-  const lineOf = (r) => `- ${r.clarity < 0.3 ? '（记不太清）' : ''}${r.text}`
-  const take = (r, respectCap) => {
+  // 2026-11-29：pin 的条目先占位，不参与排序竞争，也不被压成钩子。
+  // 「重要」和「不能淡」是两回事：imp>=4 保证不被归档，pin 保证每晚原样在场。
+  const pinned = all.filter((r) => r.pin)
+  const lineOf = (r, forceFull) => {
+    const body = (!forceFull && r.short) ? r.short : r.text
+    return `- ${r.clarity < 0.3 ? '（记不太清）' : ''}${body}`
+  }
+  const take = (r, respectCap, forceFull) => {
     if (touched.has(r.id)) return
-    const line = lineOf(r)
+    const line = lineOf(r, forceFull)
     if (used + line.length > budget) return
     if (respectCap) {
       const cap = (TIER_CAP[r.imp] ?? 0) * budget
@@ -150,21 +228,61 @@ function inject(budget = 800) {
     usedByImp[r.imp] = (usedByImp[r.imp] || 0) + line.length
   }
 
-  for (const r of rows) take(r, true)    // 第一遍：守配额，保证 imp4 / imp3 有名额
-  for (const r of rows) take(r, false)   // 第二遍：预算还有剩就放宽，别浪费
+  for (const r of pinned) take(r, false, true)   // 第零遍：pin 全保，原文出场
+  for (const r of rows) take(r, true, false)     // 第一遍：守配额，保证 imp4 / imp3 有名额
+  for (const r of rows) take(r, false, false)    // 第二遍：预算还有剩就放宽，别浪费
 
-  // 续命：读到的条目 clarity 回升，lastUsed 刷新
-  if (touched.size) {
+  return { lines: out, used, usedByImp, touched, pinned, rowsAll }
+}
+
+const mixOf = (usedByImp) => Object.keys(usedByImp).sort((a, b) => Number(b) - Number(a))
+  .map((k) => `imp${k} ${usedByImp[k]}字`).join(' / ')
+
+function inject(budget = 800, opts = {}) {
+  // 2026-11-28 修：这里以前是 readJsonl(DECAY).filter(非归档)，然后又把这个结果整个写回文件，
+  // 于是每跑一次 inject，归档条目就从 decay.jsonl 里被物理删掉（11-28 19:35 那次删了 22 条）。
+  // 现在整份读进来，只在写回时改被读到的条目。
+  //
+  // 2026-11-29：**默认不再续命**。以前读一次就 clarity +0.15，等于「被注入 = 被强化」，
+  // 谁常被注入谁永远不掉，新条目挤不进来——注入这个动作本身在制造排序优势。
+  // 现在只有显式 --touch 才续命（真被用来回答问题了才算）。
+  const touch = opts.touch === true
+  const b = selectBlock(budget)
+
+  // 续命：只有显式 --touch 才做（真被用来回答问题了）。默认不写盘，注入不改变记忆状态。
+  if (touch && b.touched.size) {
     const stamp = new Date().toISOString()
     // 整份写回：归档条目原样带过去，一个都不少
-    const updated = rowsAll.map((r) => touched.has(r.id)
+    const updated = b.rowsAll.map((r) => b.touched.has(r.id)
       ? { ...r, clarity: Number(Math.min(1, Number(r.clarity) + TOUCH_GAIN).toFixed(2)), lastUsed: stamp }
       : r)
     writeJsonl(DECAY, updated)
   }
-  const mix = Object.keys(usedByImp).sort((a, b) => b - a)
-    .map((k) => `imp${k} ${usedByImp[k]}字`).join(' / ')
-  console.log(`【记忆 ${out.length} 条 / ${used} 字 · ${mix || '空'} · 续命 ${touched.size} 条】\n` + out.join('\n'))
+  const hookNote = '（带钩子的条目：全文在主文件或 full.jsonl，可用 memctl find/search 找回）'
+  const touchNote = touch ? `续命 ${b.touched.size}` : '不续命（要续命加 --touch）'
+  console.log(`【记忆 ${b.lines.length} 条 / ${b.used} 字 · ${mixOf(b.usedByImp) || '空'} · pin ${b.pinned.length} · ${touchNote}】\n${hookNote}\n` + b.lines.join('\n'))
+}
+
+// 2026-11-29：热层快照。为什么不每轮注入、也不每会话注入：
+//   每会话拉一次 → 成本随会话数**线性复计**；每轮注入 → 每轮都在刷旧条目，等于自己制造常驻。
+// 折中是「每晚生成一份文件」：一天付一次，会话开场读文件，成本不随窗数涨。
+function heat(budget = 800, outPath) {
+  const b = selectBlock(budget)
+  const at = new Date().toLocaleString('sv-SE').slice(0, 16)
+  const head = [
+    '# 热层快照',
+    '',
+    '> 由 `memctl decay` 每晚顺手重写（22:10 那个任务里），也可以手动 `memctl heat`。',
+    '> **别手改这里** —— 要改的是 `memory/decay.jsonl`，下次衰减会盖回来。',
+    `> 生成：${at} · 预算 ${budget} 字 · ${b.lines.length} 条 · pin ${b.pinned.length} · ${mixOf(b.usedByImp) || '空'}`,
+    '> 用法：认得出「有这件事」就够；细节用 `memctl find <词>` / `memctl search <词>` 找。',
+    '> 装不下的条目不是丢了：全文在主文件或 full.jsonl，按关键词能找回。',
+    '',
+  ].join('\n')
+  const dest = outPath || path.join(P.handoff, 'heat.md')
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+  fs.writeFileSync(dest, head + b.lines.join('\n') + '\n')
+  console.log(`热层快照 ${b.lines.length} 条 / ${b.used} 字 · ${mixOf(b.usedByImp) || '空'} · pin ${b.pinned.length} → ${dest}`)
 }
 
 function search(kw) {
@@ -226,6 +344,33 @@ function setImp(id, nextImp, why) {
   console.log(`  注入权重：${from}×clarity → ${imp}×clarity（会挤占 800 字预算）`)
 }
 
+// 2026-11-29：指针化要能改字段，否则只能手改 decay.jsonl（那就等于没有单一写入口）。
+// 只允许动这四个字段；正文、clarity、at 都不给改。
+function setFields(id, opts) {
+  if (!id) { console.error('用法: memctl set <id> [--kind K] [--tag T] [--untag] [--collapsed] [--uncollapse] [--pointer T] [--unpointer]'); process.exit(1) }
+  const rows = readJsonl(DECAY)
+  const r = rows.find((x) => x.id === id)
+  if (!r) { console.error('衰减层里没有这条：' + id); process.exit(1) }
+  const before = { kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor }
+  if (opts.kind) {
+    const k = String(opts.kind)
+    if (!KINDS.includes(k)) { console.error('kind 只能是：' + KINDS.join(' / ')); process.exit(1) }
+    r.kind = k
+  }
+  if (opts.untag) delete r.tag
+  else if (opts.tag) r.tag = String(opts.tag)
+  if (opts.uncollapse) delete r.collapsed
+  else if (opts.collapsed) r.collapsed = true
+  if (opts.unpointer) delete r.pointerFor
+  else if (opts.pointer) r.pointerFor = String(opts.pointer)
+  writeJsonl(DECAY, rows)
+  console.log('✓ ' + id)
+  console.log('  kind       ' + before.kind + ' → ' + r.kind)
+  console.log('  tag        ' + (before.tag || '（无）') + ' → ' + (r.tag || '（无）'))
+  console.log('  collapsed  ' + before.collapsed + ' → ' + !!r.collapsed)
+  console.log('  pointerFor ' + (before.pointerFor || '（无）') + ' → ' + (r.pointerFor || '（无）'))
+}
+
 function stats() {
   const d = readJsonl(DECAY)
   const f = readJsonl(FULL)
@@ -260,14 +405,21 @@ if (cmd === 'add') {
       ref: opt.ref || null,
       by: opt.by || null,
       fromPending: opt.fromPending === true,
+      tag: opt.tag || null,
+      pointer: opt.pointer || null,
     })
     console.log('已记：' + rec.id)
   } catch (e) {
-    if (e.code === 'ANIMA_GATE') { console.error(e.message); process.exit(1) }
+    if (e.code === 'ANIMA_GATE' || e.code === 'ANIMA_KIND') { console.error(e.message); process.exit(1) }
     throw e
   }
 } else if (cmd === 'inject') {
-  const i = rest.indexOf('--budget'); inject(i >= 0 ? Number(rest[i + 1]) : 800)
+  const i = rest.indexOf('--budget')
+  inject(i >= 0 ? Number(rest[i + 1]) : 800, { touch: rest.includes('--touch') })
+} else if (cmd === 'heat') {
+  const i = rest.indexOf('--budget')
+  const o = rest.indexOf('--out')
+  heat(i >= 0 ? Number(rest[i + 1]) : 800, o >= 0 ? rest[o + 1] : null)
 } else if (cmd === 'decay') decay()
 else if (cmd === 'imp') {
   const opt = {}
@@ -278,8 +430,32 @@ else if (cmd === 'imp') {
   const idArg = rest[0] && rest[0].startsWith('--') ? opt.id : rest[0]
   setImp(idArg, opt.imp, opt.why)
 }
+else if (cmd === 'set') {
+  const opt = {}
+  for (let i = 1; i < rest.length; i += 1) {
+    const k = String(rest[i]).replace(/^--/, '')
+    const v = rest[i + 1]
+    if (v === undefined || String(v).startsWith('--')) { opt[k] = true } else { opt[k] = v; i += 1 }
+  }
+  setFields(rest[0] && !String(rest[0]).startsWith('--') ? rest[0] : opt.id, opt)
+}
 else if (cmd === 'search') search(rest[0] || '')
 else if (cmd === 'find') find(rest[0] || '')
 else if (cmd === 'stats') stats()
-else console.log('用法: add / inject [--budget N] / decay / imp <id> --imp N [--why "…"] / search / find / stats')
+else if (cmd === 'condense') {
+  const i = rest.indexOf('--older-than')
+  condense(i >= 0 ? Number(rest[i + 1]) : 30, { fix: rest.includes('--fix') })
+} else if (cmd === 'pin' || cmd === 'unpin') {
+  const id = rest[0]
+  if (!id) { console.error('用法: ' + cmd + ' <id>'); process.exit(1) }
+  const rows = readJsonl(DECAY)
+  const r = rows.find((x) => x.id === id)
+  if (!r) { console.error('没有这条：' + id); process.exit(1) }
+  if (cmd === 'pin') r.pin = true; else delete r.pin
+  writeJsonl(DECAY, rows)
+  const pins = rows.filter((x) => x.pin && x.state !== 'archived')
+  console.log((cmd === 'pin' ? '已 pin：' : '已解 pin：') + id + '（当前 ' + pins.length + ' 条）')
+  if (pins.length > PIN_LIMIT) console.log('⚠ pin 超过上限 ' + PIN_LIMIT + ' 条 —— 热层会被 pin 塞满，先撤几条')
+}
+else console.log('用法: add [--tag T] [--pointer T] / set <id> / inject [--budget N] / heat [--budget N] [--out 路径] / decay / condense [--older-than N] [--fix] / pin <id> / unpin <id> / imp <id> --imp N [--why "…"] / search / find / stats')
 }

@@ -374,6 +374,10 @@ async function buildState(ctx) {
 
   const snapshots = paths.find((p) => p.key === 'snapshots')
 
+  // 索引年龄（2026-11-29）：索引只在定时任务里重建，所以「今天但还没到 22:00」的内容
+  // 不在任何块列表里。这里只做 stat，不跑 python，目的是让人一眼看出「索引落后几天」。
+  const index = await indexAge(ctx)
+
   return {
     ok: missing.length === 0 && !pendingError,
     missing,
@@ -383,8 +387,47 @@ async function buildState(ctx) {
     decided: decided.slice(0, 40),
     persona,
     snapshotCount: snapshots && typeof snapshots.children === 'number' ? snapshots.children : null,
+    index,
     paths,
     root: ROOT,
+  }
+}
+
+/** 索引文件与最新 raw 的时间对比：只看 mtime，代价是一条 stat。 */
+async function indexAge(ctx) {
+  const stat = async (rel) => {
+    try {
+      const target = await ctx.fs.resolve(path.join(ROOT, rel))
+      const info = await ctx.fs.stat(target)
+      if (!info || info.type !== 'file') return null
+      const mtime = info.mtime ? new Date(info.mtime).getTime() : null
+      return Number.isFinite(mtime) ? mtime : null
+    } catch {
+      return null
+    }
+  }
+  const dbAt = await stat(path.join('memory', 'index', 'mem.db'))
+  let rawLatestAt = null
+  try {
+    const rawDir = await ctx.fs.resolve(path.join(ROOT, 'memory', 'raw'))
+    const entries = await ctx.fs.listDir(rawDir)
+    for (const entry of entries) {
+      const name = typeof entry === 'string' ? entry : entry && entry.name
+      if (!name || !String(name).endsWith('.jsonl')) continue
+      const at = await stat(path.join('memory', 'raw', String(name)))
+      if (at && (rawLatestAt === null || at > rawLatestAt)) rawLatestAt = at
+    }
+  } catch {
+    // 没有 raw 目录就是全新部署
+  }
+  if (dbAt === null) return { builtAt: null, rawLatestAt, behindMs: null, behindDays: null, stale: true }
+  const behindMs = rawLatestAt && rawLatestAt > dbAt ? rawLatestAt - dbAt : 0
+  return {
+    builtAt: new Date(dbAt).toISOString(),
+    rawLatestAt: rawLatestAt ? new Date(rawLatestAt).toISOString() : null,
+    behindMs,
+    behindDays: behindMs ? Math.ceil(behindMs / 86400000) : 0,
+    stale: behindMs > 0,
   }
 }
 
@@ -762,6 +805,12 @@ export function apply(ctx) {
     }),
     'anima-fovenda: rules section',
   )
+
+  // 情节块：**不做**（2026-11-29 定）。
+  // 试过「按场次/按轮次注入 decay」，但那笔成本会随会话数**线性复计**——开 10 个会话就付 10 份。
+  // 而且每注入一次就把旧条目刷成「常驻」，正是要防的污染。
+  // 所以 decay 只在需要时由 agent 主动拉（`memctl inject --budget 1600`），或按需 recall。
+  // 早先的实现留在 CHANGELOG 0.2.9 里作为记录；这里不再注册 section。
 
   ctx.inject(['webServer'], (child) => {
     child.effect(

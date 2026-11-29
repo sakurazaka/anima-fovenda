@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.2.10 — 2026-11-29
+
+这一版不加减功能，改的是「热层能不能真的起作用」：入口加闸、注入改成每晚一份快照、检索修了一个会让结果完全错位的坏索引。
+
+**准入闸：`add` 不再收流水**
+
+- `kind` 只收 `decision / promise / preference / correction / relation / fact / inference`；`event` 直接拒（退出码 1），提示「过程记录写 CHANGELOG」。
+- 为什么：规则 11-24 就写下了「衰减层只装结论」，但入口从没执行过——实测 115 条活跃里 70 条是 `kind=event`（61%）。
+- `pending accept` 的类型映射跟着改（承诺→promise、偏好→preference、事实→fact、推断→inference），并新增 `--tag` / `--pointer` 透传。
+- 正文以「2026-11-01 |」开头的只告警不拦——合法日期引用不该被挡。
+
+**热层快照：`heat`**
+
+- 新增 `memctl heat [--budget N] [--out 路径]`；`decay` 每晚写完顺手重写 `memory/handoff/heat.md`。
+- 口径是「一晚生成一份文件，会话开场读」：不每轮注入（每轮付费）、也不每会话拉（成本随会话数线性复计）。
+- `shortFor` 先剥掉「2026-11-01 | 」这类前缀再截断——此前 105 条钩子里有 33 条把 20 字预算全花在日期上，钩子变成「只知道有这么一天」。`condense --fix` 可以重算已有的坏钩子（只写 `short`，正文一个字不动）。
+
+**指针化终于能落地**
+
+- 新增 `memctl set <id> --kind/--tag/--collapsed/--pointer`（只动这四个字段，正文和 clarity 不给改）；`add` 支持 `--tag` / `--pointer`。
+- 机制（`collapsed` 由同 tag 的 `pointerFor` 代表）早就写了，但没有命令能写这些字段，所以真实数据上一直是 0。现在能用了：细条目折起来，热层只留一条「去哪补」的指针。
+
+**检索：修一个会让结果完全错位的坏索引**
+
+- **FTS 倒排和 `chunks` 会错位。** `chunks.id` 是 `INTEGER PRIMARY KEY`（没有 AUTOINCREMENT），删掉末尾行后新插入**复用同一个 id**；而 `build()` 删 FTS 时只删了 `doc/raw`、漏了 `decay`。于是新 decay 条目顶着旧 id，倒排里挂的是**别人的词表**。
+  表现是「检索一本正经地返回完全不相关的条目」，看着像排序算法差，实际是数据坏了。修法：删 FTS 时带上 `decay`，并在 build 结束前整表 `rebuild`。
+- **召回改成三段**：整句短语 → AND → OR 兜底。以前只有 OR，碎片一多就被短文档淹没（「雨夜便利店」这条精确短语只排到第 25 位）。
+- **层权重**：rules/self/voices 1.4 · docs 1.35 · decay 1.05 · diary 0.95 · session 0.85 · raw 0.75。结论优先于流水。
+- `recall` 输出多一个 `id`，方便把结果和库里的行对上。
+- **`docs/*.md` 全收进索引**：以前只索引 `docs/MEMORY-PLAN.md`，别的文档（比如几万字的生图笔记）搜不到——又犯了一次「搬走了又搜不到」，跟 11-01 拆 `ops-log` 是同一个错。
+
+**`check-open` 加三条机械检查**
+
+- `decay_event_ratio`：热层（`imp≥3` 的活跃条目）里 `event` 占比 > 30% 就报——`imp≤2` 只是在排队等归档，拿它算会一直红。
+- `decay_date_headed`：`imp≥3` 且 `kind=event` 的条目里，正文或钩子以日期开头就报（结论类带日期是合法的，不该为绿而改正文）。
+- `tag_needs_pointer`：同 tag 活跃条目 > 6 且没有同 tag 的 `pointerFor` 指针就报。
+
+**`client.js`：衰减层看得见钩子**
+
+- 内容列改显示 `short`（注入时真正吃到的那一行），点一下展开全文；「距归档」下方加钩子字数列。
+- 徽标：`流水`（event）、`pin`、`#tag`、`折叠`、`指针 → tag`。审阅口径和注入口径从此是同一套。
+
+**测试**
+
+- `test-rules.mjs` 补 8 条：准入闸 4、钩子剥日期 2、`pending accept` 透传 2。
+- 新增 `test-recall.py`：断言「每条召回结果的正文真的含查询词」（错位立刻红）+ 3 个已知目标的名次。
+
 ## 0.2.9 — 2026-11-28
 
 两个让「重要记忆会消失」的 bug，一个在归档判定、一个在注入回写。由一次自查发现（报告显示 imp≥4 的条目被归档了，而规则写的是永不归档）。
