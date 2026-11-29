@@ -48,6 +48,15 @@
 - `test-rules.mjs` 补 8 条：准入闸 4、钩子剥日期 2、`pending accept` 透传 2。
 - 新增 `test-recall.py`：断言「每条召回结果的正文真的含查询词」（错位立刻红）+ **原话可达**（他真说过的话必须在 `raw` / `session` 里找到）+ 一个已知文档的目标名次。
   这一版最初的断言只测「docs / decay 排前面」，等于拿「页面上有文档」当验收标准——已改掉。
+  复核时又改了一处：那条「docs 层进前 5」和「权重回滚、原话优先」的设计互相矛盾，永远红；改成「docs 能被搜到（前 20）+ 命中正文真的含词」，不赌排序。
+
+**热层按 kind 分流（复核后追加）**
+
+- `inject` / `heat` 默认**只出 `relation` / `preference`**（加 `pin`）；`fact` / `decision` / `promise` / `correction` 不再逐条注入，要全量得显式 `--all` 或 `--kinds a,b`。
+- 为什么：实测 `imp≥3` 的 46 条里真正的「关系」只有 4 条，其余是操作规程（“Windows 禁忌清单已写进 ops”“升级 DSH 前必须跑 backup-profile”“可重建包 make-restore-kit”）。整块读等于把一本运维手册塞进上下文，该在场的记忆被埋住。
+- 效果：一晚注入从 **44 条 / 1586 字**降到 **7 条 / 285 字**。
+- **`kind` 语义收紧**：`promise` 只留「对他的承诺」，操作规程一律 `fact` 或搬进 `ops.md`。当天把 24 条 `promise/decision` 重分类为 `fact`，2 条真正的偏好改成 `preference`；`imp≥3` 的 kind 分布从 `promise 15 · decision 12` 变成 `fact 34 · relation 4 · preference 3 · correction 4 · decision 1`。
+- `heat` 定位写清：它是**人类读物 / casual 窗 `memory_read` 可读的一眼快照**，不参与任何自动注入；不再宣称「新窗开场读」。
 
 ## 0.2.9 — 2026-11-28
 

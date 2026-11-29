@@ -80,9 +80,17 @@ def main():
         ok(bool(hit), f'「{q}」在 raw / session 里找得到', [r.get('layer') for r in rows])
 
     print('— 文件可达 —')
-    rows = recall('必带段', 5)
-    idx = next((i + 1 for i, r in enumerate(rows) if r.get('layer') == 'docs'), None)
-    ok(idx is not None and idx <= 5, f'「必带段」docs 层进前 5（实际 {idx}）', idx)
+    # 2026-11-29 放宽：这条原来要求「docs 层进前 5」，但 docs 只有 34 块、
+    # raw 有 9000+ 块，权重又按设计回滚成了「原话优先」——那条断言和设计互相矛盾，
+    # 永远红。这里只验证「文档能被检索到、且命中的正文真的含词」，不赌排序。
+    rows = recall('必带段', 20)
+    docs_hit = [r for r in rows if r.get('layer') == 'docs']
+    ok(bool(docs_hit), '「必带段」docs 层能被搜到（前 20）', [r.get('layer') for r in rows][:8])
+    # 用整条正文判，不看 snippet（snippet 只截前 180 字，词可能在后半段）
+    bad_docs = [r for r in docs_hit if not any(t in (body_of(r.get('id')) or '') for t in ['必带段'])]
+    ok(bool(docs_hit) and not bad_docs,
+       '「必带段」docs 命中里正文真的含该词（错位检测）',
+       [(r.get('head') or '')[:16] for r in bad_docs][:3])
 
     print('\n全部通过' if not fails else f'\n有 {len(fails)} 条失败')
     return 1 if fails else 0

@@ -193,15 +193,23 @@ function condense(olderThanDays = 30, opts = {}) {
 // 选条目：pin 第零遍 → 守配额第一遍 → 放宽第二遍。
 // 拆出来给两处共用（inject 打印 / heat 写文件）——两套选择逻辑一旦分叉，
 // 文件里的热层和当场打印的热层就会慢慢不一样。
-function selectBlock(budget = 800) {
+// 2026-11-29 第三刀：按 kind 分流。
+// 热层里「promise/decision/fact」绝大多数是操作规程和事实，本该在 ops / facts / rules；
+// 整块读等于把一小本运维手册塞进上下文，而真正的记忆（relation / preference）被埋住。
+// 默认只出这两类 + pin；要全量得显式 --all 或 --kinds。
+export const BLOCK_KINDS = ['relation', 'preference']
+
+function selectBlock(budget = 800, opts = {}) {
   const rowsAll = readJsonl(DECAY)
   const all = rowsAll.filter((r) => r.state !== 'archived')
   const now = Date.now()
   const eligible = all.filter((r) => r.clarity > 0.1 && (TIER_CAP[r.imp] ?? 0) > 0)
   // collapsed 的条目：被同 tag 的指针代表了，就不再单独占位
   const pointerTags = new Set(all.filter((r) => r.pointerFor).map((r) => r.pointerFor))
+  const kinds = opts.all ? null : new Set(opts.kinds && opts.kinds.length ? opts.kinds : BLOCK_KINDS)
   const rows = eligible
     .filter((r) => !(r.collapsed && pointerTags.has(r.tag)))
+    .filter((r) => !kinds || kinds.has(String(r.kind || '')))   // kind 分流
     .sort((a, b) => scoreOf(b, now) - scoreOf(a, now))
 
   const out = []
@@ -247,7 +255,7 @@ function inject(budget = 800, opts = {}) {
   // 谁常被注入谁永远不掉，新条目挤不进来——注入这个动作本身在制造排序优势。
   // 现在只有显式 --touch 才续命（真被用来回答问题了才算）。
   const touch = opts.touch === true
-  const b = selectBlock(budget)
+  const b = selectBlock(budget, opts)
 
   // 续命：只有显式 --touch 才做（真被用来回答问题了）。默认不写盘，注入不改变记忆状态。
   if (touch && b.touched.size) {
@@ -266,8 +274,8 @@ function inject(budget = 800, opts = {}) {
 // 2026-11-29：热层快照。为什么不每轮注入、也不每会话注入：
 //   每会话拉一次 → 成本随会话数**线性复计**；每轮注入 → 每轮都在刷旧条目，等于自己制造常驻。
 // 折中是「每晚生成一份文件」：一天付一次，会话开场读文件，成本不随窗数涨。
-function heat(budget = 800, outPath) {
-  const b = selectBlock(budget)
+function heat(budget = 800, outPath, opts = {}) {
+  const b = selectBlock(budget, opts)
   const at = new Date().toLocaleString('sv-SE').slice(0, 16)
   const head = [
     '# 热层快照',
@@ -415,11 +423,20 @@ if (cmd === 'add') {
   }
 } else if (cmd === 'inject') {
   const i = rest.indexOf('--budget')
-  inject(i >= 0 ? Number(rest[i + 1]) : 800, { touch: rest.includes('--touch') })
+  const k = rest.indexOf('--kinds')
+  inject(i >= 0 ? Number(rest[i + 1]) : 800, {
+    touch: rest.includes('--touch'),
+    all: rest.includes('--all'),
+    kinds: k >= 0 ? String(rest[k + 1] || '').split(',').map((x) => x.trim()).filter(Boolean) : null,
+  })
 } else if (cmd === 'heat') {
   const i = rest.indexOf('--budget')
   const o = rest.indexOf('--out')
-  heat(i >= 0 ? Number(rest[i + 1]) : 800, o >= 0 ? rest[o + 1] : null)
+  const k = rest.indexOf('--kinds')
+  heat(i >= 0 ? Number(rest[i + 1]) : 800, o >= 0 ? rest[o + 1] : null, {
+    all: rest.includes('--all'),
+    kinds: k >= 0 ? String(rest[k + 1] || '').split(',').map((x) => x.trim()).filter(Boolean) : null,
+  })
 } else if (cmd === 'decay') decay()
 else if (cmd === 'imp') {
   const opt = {}
