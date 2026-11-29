@@ -224,6 +224,13 @@ def doc_chunks():
         lab = r"^## (\d{4}-\d{2}-\d{2})" if layer == "diary" else None
         for blk in split_by(text, pat, lab):
             head = blk.split("\n", 1)[0][:80]
+            # 2026-11-29：小节别名。源文件里写一行 <!-- keys: 录音器, 语音, TTS -->，
+            # 索引时换成可见的「检索关键词：…」附在块尾——正文不用改，词表能命中。
+            # 为什么不放进 decay：那等于把目录抄回热层，正是刚拆掉的东西。
+            km = re.search(r"<!--\s*keys:\s*(.+?)\s*-->", blk, re.S)
+            if km:
+                keys = ", ".join(x.strip() for x in re.split(r"[,，\s]+", km.group(1)) if x.strip())
+                blk = blk.replace(km.group(0), "").rstrip() + "\n\n检索关键词：" + keys
             rows.append(("doc", layer, os.path.relpath(path, HOME), head, blk, ""))
     for path in glob.glob(DAILY_GLOB):
         text = open(path, encoding="utf-8", errors="replace").read()
@@ -602,32 +609,64 @@ def recall(q, k=5):
         stages.append(('and', qexpr(clean, 'AND')))
     stages.append(('or', qexpr(clean, 'OR')))
 
+    # 规范层（文档/纪律/长期事实）至少留一个位子：2026-11-29 实测「录音器 热键」时，
+    # 前面三个阶段都被 raw 占满，ops 里明明有那一条却挤不进来。聊天记录密度永远高于文档，
+    # 单纯靠权重救不了，所以给它保底一格。
+    DOC_LAYERS = {"ops", "docs", "rules", "self", "voices", "changelog", "memo", "flow"}
     rows = []
     stage_of = {}
     seen = set()
+    doc_cand = None
     try:
         for name, expr in stages:
             if len(rows) >= k:
                 break
-            for r in con.execute(sql, (expr, k)).fetchall():
+            # 取 20 条来挑：前 k 条里可能一条规范层都没有（聊天密度太高），
+            # 保底候选得从更靠后的位置找，否则永远是 None、保底也就不生效。
+            for r in con.execute(sql, (expr, max(k, 20))).fetchall():
                 key = (r[3], r[4])
                 if key in seen:
                     continue
                 seen.add(key)
                 stage_of[key] = name
-                rows.append(r)
+                if doc_cand is None and r[2] in DOC_LAYERS:
+                    doc_cand = r
+                if len(rows) < k:
+                    rows.append(r)
     except sqlite3.Error as e:
         # 兜底：万一还有别的字符把语法弄坏，别把 traceback 丢给上层（那里面带本机绝对路径）
         con.close()
         print(json.dumps([], ensure_ascii=False))
         print("检索语法被拒：" + str(e), file=sys.stderr)
         return
+    # 保底候选要单独再查一遍：上面按阶段填充时，短语命中一满 k 条就 break 了，
+    # 后面的 AND/OR 根本没跑，doc_cand 自然一直是 None。
+    if doc_cand is None:
+        for _name, _expr in stages:
+            try:
+                for r in con.execute(sql, (_expr, 50)).fetchall():
+                    if r[2] in DOC_LAYERS:
+                        doc_cand = r
+                        break
+            except sqlite3.Error:
+                continue
+            if doc_cand is not None:
+                break
+
     con.close()
+    if doc_cand is not None and not any(r[2] in DOC_LAYERS for r in rows):
+        if len(rows) >= k:
+            rows = rows[:k - 1] + [doc_cand]
+        else:
+            rows = rows + [doc_cand]
+        stage_of[(doc_cand[3], doc_cand[4])] = 'floor'
+
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
     out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
             "score": round(r[7], 2), "score_raw": round(r[6], 2),
             "stage": stage_of.get((r[3], r[4]), '?'),
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
+
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     if index_stale():
         extra = raw_recent(q, min(4, k))
