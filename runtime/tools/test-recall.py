@@ -11,6 +11,7 @@
 # 用法：python test-recall.py        （需要先 build 过索引）
 import json
 import os
+import datetime
 import sqlite3
 import subprocess
 import sys
@@ -91,6 +92,21 @@ def main():
     ok(bool(docs_hit) and not bad_docs,
        '「必带段」docs 命中里正文真的含该词（错位检测）',
        [(r.get('head') or '')[:16] for r in bad_docs][:3])
+
+    print('— 按时间找（相对日期 + 补扫不抢位）—')
+    # 2026-11-29 加：昨天/前天这类问法里没有可检索的词，要先翻成日期
+    exp = subprocess.run([PY, MI, 'expand', '昨天 在干什么'], capture_output=True, text=True, encoding='utf-8',
+                         env=dict(os.environ, ANIMA_DATA=DATA, PYTHONIOENCODING='utf-8'))
+    ymd = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    ok(ymd in (exp.stdout or ''), f'「昨天」翻成 {ymd}', (exp.stdout or '').strip())
+
+    rows = recall('2026-11-28 会话', 5)
+    hit = [r for r in rows if '2026-11-28' in ((r.get('head') or '') + (r.get('path') or ''))]
+    ok(bool(hit), '带日期的查询能命中原话（11-28 的 raw）', [r.get('layer') for r in rows])
+
+    rows = recall('增量索引 跨会话', 5)
+    ok(any('2026-11-28' in (r.get('head') or '') for r in rows),
+       '补扫不再抢位：历史命中仍在前 5（11-28 的 daily）', [r.get('head') for r in rows])
 
     print('\n全部通过' if not fails else f'\n有 {len(fails)} 条失败')
     return 1 if fails else 0

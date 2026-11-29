@@ -95,6 +95,13 @@ DOCS = [
     (os.path.join(W, "docs", "MEMORY-PLAN.md"),      r"^##+ ",              "docs"),
 ]
 
+# 2026-11-29：handoff 和 timeline 以前完全不在索引里（0 块）——
+# 于是「昨天在干什么」这类问题只能靠人记得去读文件。收进来。
+for _p in sorted(glob.glob(os.path.join(W, "memory", "handoff", "*.md"))):
+    DOCS.append((_p, r"^##+ ", "handoff"))
+for _p in sorted(glob.glob(os.path.join(W, "memory", "timeline", "*.md"))):
+    DOCS.append((_p, r"^##+ ", "timeline"))
+
 # 2026-11-29：docs/ 下别的文档以前根本没进索引 —— 跑图笔记（18KB）搜不到，
 # 而热层的指针正指着它。同 11-01 拆 ops-log 那次的教训一样：搬走了又搜不到。
 # 改成一个目录全收，以后往 docs/ 加文档不用再改代码。
@@ -151,6 +158,22 @@ def load_aliases():
         return out
     except Exception:
         return []
+
+
+# 2026-11-29：相对日期翻译。「昨天在干什么」这类问法里没有任何可检索的词，
+# 而时间线文件里全是实日期——先把相对说法换成日期，词面才有得对上。
+_REL_DAYS = {'大前天': 3, '前天': 2, '昨天': 1, '今天': 0, '明天': -1}
+
+
+def expand_relative_dates(text, today=None):
+    t = today or datetime.date.today()
+    out = text
+    for word, back in _REL_DAYS.items():
+        if word in out:
+            d = t - datetime.timedelta(days=back)
+            # 直接换掉、不留原词：「昨天」这个 token 只会命中今天讨论它的对话
+            out = out.replace(word, d.isoformat())
+    return out
 
 
 def expand_query(q):
@@ -558,7 +581,7 @@ def recall(q, k=5):
         print("[]")
         print("索引是空的（0 块）：先确认 memory/raw 或文档里有过内容，再跑 build --docs")
         return
-    toks = [x for x in jieba.cut(expand_query(q)) if x.strip()]
+    toks = [x for x in jieba.cut(expand_query(expand_relative_dates(q))) if x.strip()]
     toks = list(dict.fromkeys(toks))
     if not toks:
         print("[]")
@@ -609,11 +632,13 @@ def recall(q, k=5):
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     if index_stale():
-        extra = raw_recent(q, min(4, k))
+        # 2026-11-29 修：补扫的「最近 raw」以前拼在最前面再截断，于是今天自己的对话
+        # 把历史命中全挤掉了（查「昨天在干什么」，前三条全是刚才的元对话）。
+        # 现在只填空位、最多 2 条——兜底不该抢主结果的位置。
+        seen = {(r["path"], r["head"]) for r in out}
+        extra = [r for r in raw_recent(q, min(2, k)) if (r["path"], r["head"]) not in seen]
         if extra:
-            seen = {(r["path"], r["head"]) for r in out}
-            out = [r for r in extra if (r["path"], r["head"]) not in seen] + out
-            out = out[:k]
+            out = (out + extra)[:k]
         elif not out:
             # 2026-11-29：词面完全没交集（「今天聊了什么」这类），关键词兜底永远命中不了。
             # 这时按时间给今天最后几条，并标 note —— 宁可给几条带标注的原文，也别返回空。
@@ -654,6 +679,7 @@ def main():
     b.add_argument("--docs", action="store_true")
     b.add_argument("--sessions", action="store_true")
     r = sub.add_parser("recall"); r.add_argument("query"); r.add_argument("--k", type=int, default=5)
+    e = sub.add_parser("expand"); e.add_argument("query")
     sub.add_parser("stats")
     a = ap.parse_args()
     if a.cmd == "build":
@@ -662,6 +688,8 @@ def main():
         build(do_docs=not only_sess, do_sessions=not only_docs)
     elif a.cmd == "recall":
         recall(a.query, a.k)
+    elif a.cmd == "expand":
+        print(expand_relative_dates(a.query))
     else:
         stats()
 
