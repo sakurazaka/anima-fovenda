@@ -158,5 +158,33 @@ ok(got && got.pointerFor === 'draw' && got.kind === 'fact', '两个字段真的�
 const heatOut = runMem(['heat', '--budget', '400', '--out', path.join(TEST_DATA, 'heat-test.md')])
 ok(heatOut.code === 0 && fs.existsSync(path.join(TEST_DATA, 'heat-test.md')), 'heat 能写出快照文件', heatOut.out.trim())
 
+// ── 四、inject 字段：进不进热层不再靠改 kind（2026-11-29）────
+// 背景：早先「热层只出 relation / preference」是靠 kind 判断的，于是想让一条 decision 常在，
+// 只能把它改成 relation —— 分类被污染，而且没有审计。现在有独立字段。
+const nowIso = new Date().toISOString()
+const mk = (id, kind, extra, tag) => ({ id, at: nowIso, text: tag, imp: 4, kind, clarity: 1, lastUsed: nowIso, state: 'active', ...extra })
+fs.writeFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'), [
+  mk('t1', 'decision', {}, '【A】decision 默认不进'),
+  mk('t2', 'decision', { inject: true }, '【B】decision 但 inject:true 要进'),
+  mk('t3', 'relation', { inject: false }, '【C】relation 但 inject:false 不进'),
+  mk('t4', 'relation', {}, '【D】relation 默认进'),
+  mk('t5', 'decision', { pin: true }, '【E】decision 但 pin 要进'),
+].map((r) => JSON.stringify(r)).join('\n') + '\n')
+
+const heatFile = path.join(TEST_DATA, 'heat-inject.md')
+const h = runMem(['heat', '--out', heatFile])
+ok(h.code === 0, 'heat 能跑', h.out.slice(0, 80))
+const heatText = fs.readFileSync(heatFile, 'utf8')
+ok(!heatText.includes('【A】'), 'decision 默认不进热层')
+ok(heatText.includes('【B】'), 'inject:true 能覆盖 kind（decision 也进）')
+ok(!heatText.includes('【C】'), 'inject:false 能压过 kind（relation 也不进）')
+ok(heatText.includes('【D】'), 'relation 默认进热层')
+ok(heatText.includes('【E】'), 'pin 始终在场（decision 也进）')
+
+// set -> inject 改动要留审计
+runMem(['set', 't1', '--inject'])
+const fieldLog = fs.readFileSync(path.join(TEST_DATA, 'memory', 'field-log.jsonl'), 'utf8')
+ok(fieldLog.includes('"inject"') && fieldLog.includes('t1'), 'set --inject 写了 field-log')
+
 console.log(fail ? `\n有 ${fail} 条失败` : '\n全部通过')
 process.exit(fail ? 1 : 0)

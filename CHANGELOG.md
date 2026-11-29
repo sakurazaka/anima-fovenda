@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.11 — 2026-11-29
+
+把「进不进热层」从 `kind` 里拆出来。
+
+- **新增条目字段 `inject`**：`true` 强制进热层、`false` 强制不进、不设则按 `kind` 的默认口径（`relation` / `preference`）。`pin` 仍然始终在场。
+- `memctl set <id> --inject | --no-inject | --inject-clear`。
+- **为什么**：0.2.10 用 `kind` 兼作注入开关，想让一条 `decision` 常在就只能把它改成 `relation`——分类被污染，而且事后查不出谁改的。
+- **新增审计**：改 `kind` / `tag` / `collapsed` / `pointerFor` / `inject` 都会写一行 `memory/field-log.jsonl`（at / id / changes）。
+- `test-rules.mjs` 补 6 条断言：默认不进 / inject 覆盖 kind / inject 压过 kind / 默认进 / pin 始终在 / 审计留痕。
+
 ## 0.2.10 — 2026-11-29
 
 这一版改的是「热层能不能真的起作用」：入口加闸、注入按类型分流、热层改成每晚一份快照，另外修了一个会让检索结果完全错位的坏索引。

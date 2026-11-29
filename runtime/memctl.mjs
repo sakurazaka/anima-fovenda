@@ -21,6 +21,7 @@ const DECAY = P.decay
 const FULL = P.full
 const STATE = path.join(P.memory, 'decay-state.json')
 const IMPLOG = path.join(MEM, 'imp-log.jsonl')   // 手工改 imp 的审计流水
+const FIELDLOG = path.join(MEM, 'field-log.jsonl') // 改 kind/tag/collapsed/pointerFor/inject 的审计流水（2026-11-29）
 const today = () => new Date().toLocaleDateString('sv-SE')
 
 fs.mkdirSync(MEM, { recursive: true })
@@ -209,7 +210,12 @@ function selectBlock(budget = 800, opts = {}) {
   const kinds = opts.all ? null : new Set(opts.kinds && opts.kinds.length ? opts.kinds : BLOCK_KINDS)
   const rows = eligible
     .filter((r) => !(r.collapsed && pointerTags.has(r.tag)))
-    .filter((r) => !kinds || kinds.has(String(r.kind || '')))   // kind 分流
+    // 2026-11-29 第四刀：kind 回到「这条是什么」，进不进热层交给显式字段。
+    //   inject === true  → 强制进（哪怕 kind 是 decision/fact）
+    //   inject === false → 强制不进（哪怕 kind 是 relation）
+    //   没设            → 按 kind 的默认口径（relation / preference）
+    // pin 优先级最高，始终在场（见下面第零遍）。
+    .filter((r) => r.inject === true || (r.inject !== false && (!kinds || kinds.has(String(r.kind || '')))))
     .sort((a, b) => scoreOf(b, now) - scoreOf(a, now))
 
   const out = []
@@ -355,11 +361,11 @@ function setImp(id, nextImp, why) {
 // 2026-11-29：指针化要能改字段，否则只能手改 decay.jsonl（那就等于没有单一写入口）。
 // 只允许动这四个字段；正文、clarity、at 都不给改。
 function setFields(id, opts) {
-  if (!id) { console.error('用法: memctl set <id> [--kind K] [--tag T] [--untag] [--collapsed] [--uncollapse] [--pointer T] [--unpointer]'); process.exit(1) }
+  if (!id) { console.error('用法: memctl set <id> [--kind K] [--tag T] [--untag] [--collapsed] [--uncollapse] [--pointer T] [--unpointer] [--inject|--no-inject|--inject-clear]'); process.exit(1) }
   const rows = readJsonl(DECAY)
   const r = rows.find((x) => x.id === id)
   if (!r) { console.error('衰减层里没有这条：' + id); process.exit(1) }
-  const before = { kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor }
+  const before = { kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor, inject: r.inject }
   if (opts.kind) {
     const k = String(opts.kind)
     if (!KINDS.includes(k)) { console.error('kind 只能是：' + KINDS.join(' / ')); process.exit(1) }
@@ -371,12 +377,23 @@ function setFields(id, opts) {
   else if (opts.collapsed) r.collapsed = true
   if (opts.unpointer) delete r.pointerFor
   else if (opts.pointer) r.pointerFor = String(opts.pointer)
+  // 「要不要进热层」是独立问题，不再靠改 kind 表达
+  if (opts['inject-clear']) delete r.inject
+  else if (opts['no-inject']) r.inject = false
+  else if (opts.inject === true || opts.inject === 'true') r.inject = true
+  else if (opts.inject === 'false') r.inject = false
   writeJsonl(DECAY, rows)
+  const changes = {}
+  for (const [k, v] of Object.entries({ kind: r.kind, tag: r.tag, collapsed: !!r.collapsed, pointerFor: r.pointerFor, inject: r.inject })) {
+    if (JSON.stringify(before[k]) !== JSON.stringify(v)) changes[k] = { from: before[k] ?? null, to: v ?? null }
+  }
+  if (Object.keys(changes).length) append(FIELDLOG, { at: new Date().toISOString(), id, changes })
   console.log('✓ ' + id)
   console.log('  kind       ' + before.kind + ' → ' + r.kind)
   console.log('  tag        ' + (before.tag || '（无）') + ' → ' + (r.tag || '（无）'))
   console.log('  collapsed  ' + before.collapsed + ' → ' + !!r.collapsed)
   console.log('  pointerFor ' + (before.pointerFor || '（无）') + ' → ' + (r.pointerFor || '（无）'))
+  console.log('  inject     ' + (before.inject === undefined ? '（默认）' : before.inject) + ' → ' + (r.inject === undefined ? '（默认）' : r.inject))
 }
 
 function stats() {
