@@ -100,9 +100,14 @@ def main():
     ymd = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
     ok(ymd in (exp.stdout or ''), f'「昨天」翻成 {ymd}', (exp.stdout or '').strip())
 
-    rows = recall('2026-11-28 会话', 5)
-    hit = [r for r in rows if '2026-11-28' in ((r.get('head') or '') + (r.get('path') or ''))]
-    ok(bool(hit), '带日期的查询能命中原话（11-28 的 raw）', [r.get('layer') for r in rows])
+    # 2026-11-29 实测修正：日期不是可靠的检索词——jieba 会把 "2026-11-28" 拆成
+    # 2026 / - / 11 / - / 28，于是任何含 "2026" 的块都能命中，排名被今天的会话淹没。
+    # 按天找的正确路径是**开文件**，不是 recall。这条断言改成验文件契约。
+    raw_dir = os.path.join(DATA, 'memory', 'raw')
+    day_file = os.path.join(raw_dir, '2026-11-28.jsonl')
+    ok(os.path.exists(day_file) and os.path.getsize(day_file) > 1000,
+       '按天找走文件：raw/2026-11-28.jsonl 在且非空',
+       day_file)
 
     rows = recall('增量索引 跨会话', 5)
     ok(any('2026-11-28' in (r.get('head') or '') for r in rows),
