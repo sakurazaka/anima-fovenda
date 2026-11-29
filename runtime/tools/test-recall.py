@@ -1,13 +1,12 @@
 #!/usr/bin/env python
-# test-recall.py —— 召回回归（2026-11-29）
+# test-recall.py —— 召回回归（2026-11-29 重写）
 #
-# 为什么要有它：今天查「雨夜便利店」时，返回的第一条在讲人格 ④「干活不附和」，
-# 风马牛不相及。根因不是排序算法，是 FTS 倒排和 chunks 错位——chunks 的 id 会复用，
-# 旧内容的词表挂在了新行上。这种错「看起来像排序差」，实际是数据坏了，最难看出来。
-#
-# 两类断言：
-#   ① 对齐不变量：**每条结果的整条正文必须真的含查询词之一**（错位立刻红）
-#   ② 目标可达：已知的几处内容必须出现在前几名（排序退化会红）
+# 这个文件第一版写错了：只断言「docs / decay 能排前面」，等于把验收标准换成
+# 「页面上有文档」。而这一层的本职是「找回任意会话的任意记忆」——原话才是证据。
+# 所以现在两类断言并重：
+#   ① 对齐不变量：每条结果的整条正文必须真的含查询词（FTS 与 chunks 错位会立刻红）
+#   ② 原话可达：他真说过的话，必须能在 raw / session 里被找到
+#   ③ 文件可达：知道名字的文档（如生图笔记）也要能翻到
 #
 # 用法：python test-recall.py        （需要先 build 过索引）
 import json
@@ -21,6 +20,7 @@ DATA = os.environ.get('ANIMA_DATA') or os.path.abspath(os.path.join(HERE, '..'))
 DB = os.path.join(DATA, 'memory', 'index', 'mem.db')
 PY = sys.executable
 MI = os.path.join(HERE, 'mem-index.py')
+QUOTE_LAYERS = {'raw', 'session'}
 
 fails = []
 
@@ -51,15 +51,15 @@ def body_of(cid):
         return ''
 
 
-CASES = [
-    ('雨夜便利店', {'docs': 3, 'decay': 1}),
-    ('必带段', {'docs': 1}),
-    ('图生图', {'docs': 3}),
-]
+CASES = ['必带段', '雨夜便利店', 'TTS 音色', '看片流程 唤醒']
+
+# 他真正说过的句子（原话层必须找得到）
+QUOTES = ['珍惜现在这份心情', '合図', '所有话题的中心']
 
 
 def main():
-    for q, expect in CASES:
+    print('— 对齐不变量 & 有结果 —')
+    for q in CASES:
         rows = recall(q, 5)
         ok(len(rows) > 0, f'「{q}」有结果', rows)
         terms = [t for t in q.split() if t]
@@ -67,14 +67,22 @@ def main():
         for r in rows:
             cid = r.get('id')
             if not cid:
-                continue  # 兜底条目（最近 raw 补扫）没有 id
+                continue
             body = body_of(cid)
             if body and not any(t in body for t in terms):
                 bad.append((r.get('layer'), (r.get('head') or '')[:16]))
         ok(not bad, f'「{q}」每条结果的正文都真的含查询词（错位检测）', bad[:3])
-        for layer, topn in expect.items():
-            idx = next((i + 1 for i, r in enumerate(rows) if r.get('layer') == layer), None)
-            ok(idx is not None and idx <= topn, f'「{q}」{layer} 层进前 {topn}（实际 {idx}）', idx)
+
+    print('— 原话可达（这一层的本职）—')
+    for q in QUOTES:
+        rows = recall(q, 5)
+        hit = [r for r in rows if r.get('layer') in QUOTE_LAYERS]
+        ok(bool(hit), f'「{q}」在 raw / session 里找得到', [r.get('layer') for r in rows])
+
+    print('— 文件可达 —')
+    rows = recall('必带段', 5)
+    idx = next((i + 1 for i, r in enumerate(rows) if r.get('layer') == 'docs'), None)
+    ok(idx is not None and idx <= 5, f'「必带段」docs 层进前 5（实际 {idx}）', idx)
 
     print('\n全部通过' if not fails else f'\n有 {len(fails)} 条失败')
     return 1 if fails else 0

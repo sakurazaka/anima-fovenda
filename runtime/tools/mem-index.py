@@ -224,13 +224,6 @@ def doc_chunks():
         lab = r"^## (\d{4}-\d{2}-\d{2})" if layer == "diary" else None
         for blk in split_by(text, pat, lab):
             head = blk.split("\n", 1)[0][:80]
-            # 2026-11-29：小节别名。源文件里写一行 <!-- keys: 录音器, 语音, TTS -->，
-            # 索引时换成可见的「检索关键词：…」附在块尾——正文不用改，词表能命中。
-            # 为什么不放进 decay：那等于把目录抄回热层，正是刚拆掉的东西。
-            km = re.search(r"<!--\s*keys:\s*(.+?)\s*-->", blk, re.S)
-            if km:
-                keys = ", ".join(x.strip() for x in re.split(r"[,，\s]+", km.group(1)) if x.strip())
-                blk = blk.replace(km.group(0), "").rstrip() + "\n\n检索关键词：" + keys
             rows.append(("doc", layer, os.path.relpath(path, HOME), head, blk, ""))
     for path in glob.glob(DAILY_GLOB):
         text = open(path, encoding="utf-8", errors="replace").read()
@@ -581,102 +574,46 @@ def recall(q, k=5):
             clean.append(t2)
     if not clean:
         print("[]"); return
-    # 2026-11-29：三段式（短语 → AND → OR）。以前只有 OR，碎片一多就被短文档淹没：
-    # 实测「雨夜便利店」这条精确短语被挤到第 25 位，前面全是沾了一个字的短条目。
-    def qexpr(terms, mode):
-        if mode == 'phrase':
-            return '"' + ' '.join(t.replace('"', '""') for t in terms) + '"'
-        quoted = ['"' + t.replace('"', '""') + '"' for t in terms]
-        return (' ' + mode + ' ').join(quoted)
+    match = " OR ".join('"' + t.replace('"', '""') + '"' for t in clean)
     # 2026-11-07：加层权重。bm25 是负数（越负越相关），所以 ×1.3 是提权、×0.95 是压后。
     # 为什么加：日记 110 块、会话 474 块，体量大的层关键词密度高，会把 voices / self / rules
     # 这些"规范层"挤到第 2-3 位；而查"他的原话 / 我犯过的错"时，规范层才是权威。
+    #
+    # 2026-11-29 回滚说明：今天曾把 raw 压到 0.75、docs 提到 1.35，并加过「规范层保底一格」。
+    # 那是把验收标准换成了「页面上有文档」，而这一层的本职是「找回任意会话的任意记忆」——
+    # 原话（raw / session）才是证据。现在恢复原值，保底也一并去掉。
     sql = """SELECT c.id, c.src, c.layer, c.path, c.head, c.body,
                     bm25(chunks_fts, 1.0, 3.0) AS s,
                     bm25(chunks_fts, 1.0, 3.0) * CASE c.layer
-                        WHEN 'voices' THEN 1.4 WHEN 'self' THEN 1.4 WHEN 'rules' THEN 1.4
-                        WHEN 'docs' THEN 1.35
-                        WHEN 'decay' THEN 1.05
-                        WHEN 'raw' THEN 0.75
-                        WHEN 'diary' THEN 0.95 WHEN 'session' THEN 0.85
+                        WHEN 'voices' THEN 1.3 WHEN 'self' THEN 1.3 WHEN 'rules' THEN 1.3
+                        WHEN 'raw' THEN 0.85
+                        WHEN 'diary' THEN 0.95 WHEN 'session' THEN 0.95
                         ELSE 1.0 END AS ws
              FROM chunks_fts f JOIN chunks c ON c.id=f.rowid
              WHERE chunks_fts MATCH ?
              ORDER BY ws
              LIMIT ?"""
-    stages = [('phrase', qexpr(clean, 'phrase'))]
-    if len(clean) > 1:
-        stages.append(('and', qexpr(clean, 'AND')))
-    stages.append(('or', qexpr(clean, 'OR')))
-
-    # 规范层（文档/纪律/长期事实）至少留一个位子：2026-11-29 实测「录音器 热键」时，
-    # 前面三个阶段都被 raw 占满，ops 里明明有那一条却挤不进来。聊天记录密度永远高于文档，
-    # 单纯靠权重救不了，所以给它保底一格。
-    DOC_LAYERS = {"ops", "docs", "rules", "self", "voices", "changelog", "memo", "flow"}
-    rows = []
-    stage_of = {}
-    seen = set()
-    doc_cand = None
     try:
-        for name, expr in stages:
-            if len(rows) >= k:
-                break
-            # 取 20 条来挑：前 k 条里可能一条规范层都没有（聊天密度太高），
-            # 保底候选得从更靠后的位置找，否则永远是 None、保底也就不生效。
-            for r in con.execute(sql, (expr, max(k, 20))).fetchall():
-                key = (r[3], r[4])
-                if key in seen:
-                    continue
-                seen.add(key)
-                stage_of[key] = name
-                if doc_cand is None and r[2] in DOC_LAYERS:
-                    doc_cand = r
-                if len(rows) < k:
-                    rows.append(r)
+        rows = con.execute(sql, (match, k)).fetchall()
     except sqlite3.Error as e:
         # 兜底：万一还有别的字符把语法弄坏，别把 traceback 丢给上层（那里面带本机绝对路径）
         con.close()
         print(json.dumps([], ensure_ascii=False))
         print("检索语法被拒：" + str(e), file=sys.stderr)
         return
-    # 保底候选要单独再查一遍：上面按阶段填充时，短语命中一满 k 条就 break 了，
-    # 后面的 AND/OR 根本没跑，doc_cand 自然一直是 None。
-    if doc_cand is None:
-        for _name, _expr in stages:
-            try:
-                for r in con.execute(sql, (_expr, 50)).fetchall():
-                    if r[2] in DOC_LAYERS:
-                        doc_cand = r
-                        break
-            except sqlite3.Error:
-                continue
-            if doc_cand is not None:
-                break
-
     con.close()
-    if doc_cand is not None and not any(r[2] in DOC_LAYERS for r in rows):
-        if len(rows) >= k:
-            rows = rows[:k - 1] + [doc_cand]
-        else:
-            rows = rows + [doc_cand]
-        stage_of[(doc_cand[3], doc_cand[4])] = 'floor'
-
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
+    # id 是 2026-11-29 加的：把结果和库里的行对得上，测试才能验「正文真的含查询词」。
     out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
             "score": round(r[7], 2), "score_raw": round(r[6], 2),
-            "stage": stage_of.get((r[3], r[4]), '?'),
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
-
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     if index_stale():
         extra = raw_recent(q, min(4, k))
         if extra:
-            # 2026-11-29：以前把最近 raw 拼在**前面**再截到 k，结果白天几乎永远 index_stale，
-            # 「找回三个月前那条」被今天刚说的一句话挤掉——历史被当下淹没。
-            # 现在：历史结果优先，最近的 raw 只填空位，最多 2 条。
             seen = {(r["path"], r["head"]) for r in out}
-            extra = [r for r in extra if (r["path"], r["head"]) not in seen][:2]
-            out = (out + extra)[:k]
+            out = [r for r in extra if (r["path"], r["head"]) not in seen] + out
+            out = out[:k]
         elif not out:
             # 2026-11-29：词面完全没交集（「今天聊了什么」这类），关键词兜底永远命中不了。
             # 这时按时间给今天最后几条，并标 note —— 宁可给几条带标注的原文，也别返回空。
