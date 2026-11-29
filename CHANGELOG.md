@@ -2,40 +2,45 @@
 
 ## 0.2.10 — 2026-11-29
 
-这一版不加减功能，改的是「热层能不能真的起作用」：入口加闸、注入改成每晚一份快照、检索修了一个会让结果完全错位的坏索引。
+这一版改的是「热层能不能真的起作用」：入口加闸、注入按类型分流、热层改成每晚一份快照，另外修了一个会让检索结果完全错位的坏索引。
 
 **准入闸：`add` 不再收流水**
 
 - `kind` 只收 `decision / promise / preference / correction / relation / fact / inference`；`event` 直接拒（退出码 1），提示「过程记录写 CHANGELOG」。
-- 为什么：规则 11-24 就写下了「衰减层只装结论」，但入口从没执行过——实测 115 条活跃里 70 条是 `kind=event`（61%）。
 - `pending accept` 的类型映射跟着改（承诺→promise、偏好→preference、事实→fact、推断→inference），并新增 `--tag` / `--pointer` 透传。
-- 正文以「2026-11-01 |」开头的只告警不拦——合法日期引用不该被挡。
+- 正文以日期开头的只告警不拦——合法的日期引用不该被挡。
+
+**注入按 kind 分流**
+
+- `inject` / `heat` 默认**只出 `relation` / `preference`**，外加所有 `pin`；`fact` / `decision` / `promise` / `correction` 不进注入，要全量得显式 `--all` 或 `--kinds a,b`。
+- 为什么：热层是「关系与偏好」这一层，操作规程本该住进 `memory/ops.md`。两者混在一起时，运维条目会把真正的记忆挤出上下文，注入变成在念手册。
+- **代价要认**：`kind` 由此兼任「会不会被看见」的开关。一条重要的 `decision` 想每晚在场，只能改 `kind`（改语义）或加 `pin`（稀缺名额，上限 10）。
+- 建议：操作规程写进 `ops.md`；确实需要每晚在场的少数几条用 `memctl pin`。
 
 **热层快照：`heat`**
 
 - 新增 `memctl heat [--budget N] [--out 路径]`；`decay` 每晚写完顺手重写 `memory/handoff/heat.md`。
-- 口径是「一晚生成一份文件，会话开场读」：不每轮注入（每轮付费）、也不每会话拉（成本随会话数线性复计）。
-- `shortFor` 先剥掉「2026-11-01 | 」这类前缀再截断——此前 105 条钩子里有 33 条把 20 字预算全花在日期上，钩子变成「只知道有这么一天」。`condense --fix` 可以重算已有的坏钩子（只写 `short`，正文一个字不动）。
+- 口径是「一晚生成一份文件，会话开场读」：不每轮注入（每轮付费），也不每会话拉（成本随会话数线性复计）。
+- `heat` 是给人看的一眼快照，不参与任何自动注入。
+- `shortFor` 先剥掉「2026-11-01 |」这类日期前缀再截断——否则钩子的 20 字预算全花在日期上，只剩「有这么一天」。`condense --fix` 可以重算已有的坏钩子（只写 `short`，正文一个字不动）。
 
 **指针化终于能落地**
 
 - 新增 `memctl set <id> --kind/--tag/--collapsed/--pointer`（只动这四个字段，正文和 clarity 不给改）；`add` 支持 `--tag` / `--pointer`。
-- 机制（`collapsed` 由同 tag 的 `pointerFor` 代表）早就写了，但没有命令能写这些字段，所以真实数据上一直是 0。现在能用了：细条目折起来，热层只留一条「去哪补」的指针。
+- 机制（`collapsed` 由同 tag 的 `pointerFor` 代表）此前没有任何命令能写这些字段，所以真实数据上一直是 0。现在可用：同主题的细条目折起来，热层只留一条「去哪补」的指针。
+- 指针正文建议 ≤105 字：路径 / 这份文档管什么 / 什么时候去读。抄参数就变成第二份笔记。
 
 **检索：修一个会让结果完全错位的坏索引**
 
-- **FTS 倒排和 `chunks` 会错位。** `chunks.id` 是 `INTEGER PRIMARY KEY`（没有 AUTOINCREMENT），删掉末尾行后新插入**复用同一个 id**；而 `build()` 删 FTS 时只删了 `doc/raw`、漏了 `decay`。于是新 decay 条目顶着旧 id，倒排里挂的是**别人的词表**。
+- **FTS 倒排和 `chunks` 会错位。** `chunks.id` 是 `INTEGER PRIMARY KEY`（没有 AUTOINCREMENT），删掉末尾行后新插入**复用同一个 id**；而 `build()` 删 FTS 时只删了 `doc/raw`、漏了 `decay`。于是新条目顶着旧 id，倒排里挂的是**别人的词表**。
   表现是「检索一本正经地返回完全不相关的条目」，看着像排序算法差，实际是数据坏了。修法：删 FTS 时带上 `decay`，并在 build 结束前整表 `rebuild`。
-- **召回顺序没改，权重也没改。** 这版曾一度改成三段式（短语 → AND → OR）并把 `docs` 提权到 1.35、`raw` 压到 0.75，当天就回滚了：
-  那一刀把验收标准换成了「页面上有文档」，而这一层的本职是「找回任意会话的任意记忆」——原话（`raw` / `session`）才是证据。
-  现在仍是单条 OR + 原权重（`voices/self/rules 1.3 · raw 0.85 · diary/session 0.95`）。
-- `recall` 输出多一个 `id`，方便把结果和库里的行对上（测试靠它验「正文真的含查询词」）。
-- **`docs/*.md` 全收进索引**：以前只索引 `docs/MEMORY-PLAN.md`，别的文档（比如几万字的生图笔记）搜不到——又犯了一次「搬走了又搜不到」，跟 11-01 拆 `ops-log` 是同一个错。
+- `recall` 输出多一个 `id` 字段，方便把结果和库里的行对上。
+- **`docs/*.md` 全收进索引**：以前只索引 `docs/MEMORY-PLAN.md`，其余文档搜不到。
 
 **`check-open` 加三条机械检查**
 
 - `decay_event_ratio`：热层（`imp≥3` 的活跃条目）里 `event` 占比 > 30% 就报——`imp≤2` 只是在排队等归档，拿它算会一直红。
-- `decay_date_headed`：`imp≥3` 且 `kind=event` 的条目里，正文或钩子以日期开头就报（结论类带日期是合法的，不该为绿而改正文）。
+- `decay_date_headed`：`imp≥3` 且 `kind=event` 的条目里，正文或钩子以日期开头就报（结论类带日期是合法的，不该为变绿去改正文）。
 - `tag_needs_pointer`：同 tag 活跃条目 > 6 且没有同 tag 的 `pointerFor` 指针就报。
 
 **`client.js`：衰减层看得见钩子**
@@ -46,17 +51,12 @@
 **测试**
 
 - `test-rules.mjs` 补 8 条：准入闸 4、钩子剥日期 2、`pending accept` 透传 2。
-- 新增 `test-recall.py`：断言「每条召回结果的正文真的含查询词」（错位立刻红）+ **原话可达**（他真说过的话必须在 `raw` / `session` 里找到）+ 一个已知文档的目标名次。
-  这一版最初的断言只测「docs / decay 排前面」，等于拿「页面上有文档」当验收标准——已改掉。
-  复核时又改了一处：那条「docs 层进前 5」和「权重回滚、原话优先」的设计互相矛盾，永远红；改成「docs 能被搜到（前 20）+ 命中正文真的含词」，不赌排序。
+- 新增 `test-recall.py`：断言「每条召回结果的正文真的含查询词」（索引错位立刻红）+ **原话可达**（说过的原话必须能在 `raw` / `session` 里找到）+ 文档可达。
 
-**热层按 kind 分流（复核后追加）**
+**升级到本版**
 
-- `inject` / `heat` 默认**只出 `relation` / `preference`**（加 `pin`）；`fact` / `decision` / `promise` / `correction` 不再逐条注入，要全量得显式 `--all` 或 `--kinds a,b`。
-- 为什么：实测 `imp≥3` 的 46 条里真正的「关系」只有 4 条，其余是操作规程（“Windows 禁忌清单已写进 ops”“升级 DSH 前必须跑 backup-profile”“可重建包 make-restore-kit”）。整块读等于把一本运维手册塞进上下文，该在场的记忆被埋住。
-- 效果：一晚注入从 **44 条 / 1586 字**降到 **7 条 / 285 字**。
-- **`kind` 语义收紧**：`promise` 只留「对他的承诺」，操作规程一律 `fact` 或搬进 `ops.md`。当天把 24 条 `promise/decision` 重分类为 `fact`，2 条真正的偏好改成 `preference`；`imp≥3` 的 kind 分布从 `promise 15 · decision 12` 变成 `fact 34 · relation 4 · preference 3 · correction 4 · decision 1`。
-- `heat` 定位写清：它是**人类读物 / casual 窗 `memory_read` 可读的一眼快照**，不参与任何自动注入；不再宣称「新窗开场读」。
+- 索引要重建一次：`python mem-index.py build --docs`。旧的错位倒排不会自己好。
+- 如果你原来把 `fact` / `decision` 当作热层常客，升级后它们不再注入；确实需要的用 `memctl pin`。
 
 ## 0.2.9 — 2026-11-28
 
