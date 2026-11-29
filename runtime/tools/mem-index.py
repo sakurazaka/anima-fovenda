@@ -306,6 +306,10 @@ def raw_chunks():
                     except Exception:
                         continue
                     kind = r.get("kind")
+                    if r.get("casual"):
+                        # 2026-11-29：casual 窗的对话会落进 raw，但不进索引、也不进补扫——
+                        # 那些内容的价值是「以后能翻回来」，不该默认出现在每次 recall 的结果里。
+                        continue
                     if kind not in ("user", "assistant"):
                         continue
                     text = str(r.get("text") or "").strip()
@@ -477,6 +481,10 @@ def raw_recent(q, k=3):
                     except Exception:
                         continue
                     kind = r.get("kind")
+                    if r.get("casual"):
+                        # 2026-11-29：casual 窗的对话会落进 raw，但不进索引、也不进补扫——
+                        # 那些内容的价值是「以后能翻回来」，不该默认出现在每次 recall 的结果里。
+                        continue
                     if kind not in ("user", "assistant"):
                         continue
                     text = str(r.get("text") or "").strip()
