@@ -53,12 +53,14 @@ DSH（DeepSeek Harness）的记忆审阅台：侧栏一个面板，六个 tab �
 plugin/           DSH 插件（host + Web client + locale + icon）
 runtime/          CLI 工具 + 空 identity 模板
 preview/          静态 HTML 预览，无后端、无真实数据
-docs/             README 头图（banner.jpg / social-preview.png）
+docs/             README 头图（banner.jpg / social-preview.png）+ FILES.md（哪个文件写什么）
 unit-test.mjs     客户端纯函数测试
 LICENSE
 ```
 
 **不含：** 任何真实记忆、日记、人格、规则、备忘、handoff；也不含定时任务、自动备份、看片/inject 流程。这些都属于具体部署。待审队列也不会自己长条目，必须由外部的 agent / CLI 调 `pending.mjs add`。
+
+**动手写之前先读 [docs/FILES.md](docs/FILES.md)**：哪个文件放什么、四条判断法、三种最常见的放错地方。
 
 ## 首次安装前
 

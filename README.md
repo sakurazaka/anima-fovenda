@@ -55,12 +55,14 @@ In one line: **automation traded for stability, levers kept for correction.** Th
 plugin/           DSH plugin (host + Web client + locale + icon)
 runtime/          CLI tools and empty identity templates
 preview/          static HTML mock; no backend, no real data
-docs/             README banner (banner.jpg / social-preview.png)
+docs/             banner + FILES.md (which file to write where)
 unit-test.mjs     pure client tests
 LICENSE
 ```
 
 **Not included:** any real memory, diaries, persona, rules, memo, handoff notes, scheduled tasks, automatic backups, or the author's watch/inject flow. Those are deployment-specific. The pending queue also does not feed itself: an external agent or CLI must call `pending.mjs add`.
+
+**Before writing anything** read [docs/FILES.md](docs/FILES.md): it lists which file holds what, the four questions that decide where a new note goes, and the three most common misplacements.
 
 ## Before you start
 
