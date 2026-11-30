@@ -350,6 +350,8 @@ window.__ModuleLoader__.load({
       '.sc-k-event{background:color-mix(in srgb,#b45309 15%,transparent);color:#92400e}',
       '.sc-kind-tag{background:color-mix(in srgb,var(--sc-accent) 12%,transparent);color:var(--sc-accent)}',
       '.sc-badges{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:5px}',
+      '.sc-sugg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}',
+      '.sc-sugg-why{font-size:11.5px;color:var(--dsw-alias-label-secondary)}',
       '.sc-tx-cell{white-space:pre-wrap;word-break:break-word}',
       '.sc-tx-open{cursor:pointer}',
       '.sc-tx-open:hover{color:var(--dsw-alias-brand-primary)}',
@@ -418,6 +420,12 @@ window.__ModuleLoader__.load({
             h('p', { className: 'sc-text' }, item.text),
             h('div', { className: 'sc-src' },
               '来源：' + item.src + (item.at ? ' · 写入 ' + String(item.at).replace('T', ' ').slice(0, 16) : '')),
+            // 2026-11-30：投料的人写下建议去向，收的人不用自己猜
+            item.suggest
+              ? h('div', { className: 'sc-sugg' },
+                h('span', { className: 'sc-kind sc-kind-tag' }, '建议 → ' + item.suggest),
+                item.suggestWhy ? h('span', { className: 'sc-sugg-why' }, item.suggestWhy) : null)
+              : null,
             h('div', { className: 'sc-acts' },
               h('span', { className: 'sc-card-imp', title: 'agent 建议；收下时以你选的为准' },
                 h('span', { className: 'sc-cost' }, '建议 imp'),

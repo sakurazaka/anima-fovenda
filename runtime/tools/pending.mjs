@@ -24,6 +24,9 @@ const W = DATA
 const FILE = P.pendingFacts
 const MEMCTL = path.join(DATA, 'memctl.mjs')
 const BACKUP_DIR = path.join(P.memory, '.pre-route')
+// 2026-11-30：建议去向。投料的人最清楚「这条该去哪」，不写下来就只剩一个待判断的条目。
+// 取值不是猜的：facts / self / voices 是长期层，decay 是热层（每晚快照），rules 是每轮纪律，ops 是本机运维。
+const HOMES = new Set(['facts', 'self', 'voices', 'decay', 'rules', 'ops'])
 const TYPES = new Set(['事实', '偏好', '承诺', '推断'])
 
 // 长期层的三个去处。fact 是有小节的结构化 bullets —— 所以「收进 facts」不是 append，
@@ -140,14 +143,20 @@ function add(text, opt) {
     const rows = read()
     // 去重：同文同来源
     if (rows.some((r) => r.text === text && r.src === opt.src)) { console.log('· 已存在，跳过'); return }
+    const suggest = opt.suggest ? String(opt.suggest).trim() : null
+    if (suggest && !HOMES.has(suggest)) {
+      console.error('--suggest 只能是：' + [...HOMES].join(' / ')); process.exit(1)
+    }
     const rec = {
       id: newId(), at: now(), text, type, src: opt.src,
       imp: Number(opt.imp) || 3, suggestedImp: Number(opt.imp) || 3,
+      suggest, suggestWhy: opt.why ? String(opt.why) : null,
       status: 'pending', decidedAt: null, reason: null,
     }
     rows.push(rec); write(rows)
     console.log('已入待审：' + rec.id + '（' + type + '，等待收/扔）')
     // 判据放在执行点：写的时候一定看得到，不进每轮注入。
+    if (!suggest) console.log('  · 没给 --suggest：建议补一个去向（facts / self / voices / decay / rules / ops），否则收的人得自己猜')
     console.log('  · 只记「关于他 / 关系 / 会改变判断的结论」；运维知识写 ops，过程写 CHANGELOG')
   })
 }
@@ -159,6 +168,9 @@ function list(all) {
     const mark = r.status === 'pending' ? '○' : r.status === 'accepted' ? '✓' : '✗'
     console.log(`${mark} ${r.id}  [${r.type}]  ${r.text.slice(0, 80)}`)
     console.log(`    来源：${r.src} · 建议 imp ${r.suggestedImp == null ? r.imp : r.suggestedImp}${r.to ? ' · 去处：' + r.to + (r.section ? ' / ' + r.section : '') : ''}${r.reason ? ' · 理由：' + r.reason : ''}`)
+    if (r.status === 'pending' && (r.suggest || r.suggestWhy)) {
+      console.log(`    建议去向：${r.suggest || '（未给）'}${r.suggestWhy ? ' · ' + r.suggestWhy : ''}`)
+    }
   }
 }
 
@@ -344,6 +356,21 @@ function routeTo(id, target, section, imp, wording, by, extra = {}) {
   })
 }
 
+// 2026-11-30：给已在队列里的条目补/改建议去向（投料时忘了写，或后来想清楚了）
+function setSuggest(id, to, why) {
+  if (!id) { console.error('用法: pending.mjs suggest <id> --to facts|self|voices|decay|rules|ops [--why "…"]'); process.exit(1) }
+  if (!HOMES.has(String(to || '').trim())) { console.error('--to 只能是：' + [...HOMES].join(' / ')); process.exit(1) }
+  withLock(() => {
+    const rows = read()
+    const r = rows.find((x) => x.id === id)
+    if (!r) { console.error('没有这条：' + id); process.exit(1) }
+    r.suggest = String(to).trim()
+    r.suggestWhy = why ? String(why) : null
+    write(rows)
+    console.log('✓ ' + id + ' 建议去向：' + r.suggest + (r.suggestWhy ? ' · ' + r.suggestWhy : ''))
+  })
+}
+
 function stats() {
   const rows = read()
   const p = rows.filter((r) => r.status === 'pending').length
@@ -365,4 +392,5 @@ else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.sect
 else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt), { tag: opt.tag, pointer: opt.pointer })
 else if (cmd === 'reject') decide(rest[0], 'rejected', opt.reason, 0, whoami(opt))
 else if (cmd === 'stats') stats()
-else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / stats')
+else if (cmd === 'suggest') setSuggest(opt.id || rest[0], opt.to, opt.why)
+else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats')
