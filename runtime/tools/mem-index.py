@@ -247,12 +247,12 @@ def doc_chunks():
         lab = r"^## (\d{4}-\d{2}-\d{2})" if layer == "diary" else None
         for blk in split_by(text, pat, lab):
             head = blk.split("\n", 1)[0][:80]
-            rows.append(("doc", layer, os.path.relpath(path, HOME), head, blk, ""))
+            rows.append(("doc", layer, os.path.relpath(path, HOME), head, blk, "", "doc"))
     for path in glob.glob(DAILY_GLOB):
         text = open(path, encoding="utf-8", errors="replace").read()
         day = os.path.basename(path)[:-3]
         for blk in split_by(text, r"^#+ "):
-            rows.append(("doc", "daily", os.path.relpath(path, HOME), day, blk, ""))
+            rows.append(("doc", "daily", os.path.relpath(path, HOME), day, blk, "", "doc"))
     return rows
 
 
@@ -271,7 +271,7 @@ def decay_chunks():
         except Exception:
             continue
         text = f"[imp{r.get('imp')}] {r.get('at','')[:10]} {r.get('text','')}"
-        rows.append(("decay", "decay", "memory/decay.jsonl", r.get("at", "")[:10], text, ""))
+        rows.append(("decay", "decay", "memory/decay.jsonl", r.get("at", "")[:10], text, "", "memory"))
     return rows
 
 
@@ -320,8 +320,11 @@ def raw_chunks():
                     source = str(r.get("source") or "")
                     head = (kind + " · " + stamp[:16] + ((" · " + session) if session else "")).strip()
                     body = "[" + kind + ((" · " + source) if source else "") + "] " + text
+                    # 从哪条通道进来，是判断可信度的第一手信息
+                    _src = str(r.get("source") or "")
+                    _ch = "qq" if "qq" in _src else ("desktop" if _src == "desktop" else "raw")
                     rows.append(("raw", "raw", "memory/raw/" + name, head, body,
-                                 tokenize(text) if kind == "user" else ""))
+                                 tokenize(text) if kind == "user" else "", _ch))
         except Exception:
             continue
     return rows
@@ -380,7 +383,7 @@ def session_chunks():
             ts = t["ts"]
             stamp = datetime.datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d %H:%M") if ts else ""
             for blk in split_by(body, r"^【用户】"):
-                rows.append(("session", "session", label, stamp, blk, tokenize(t["user"])))
+                rows.append(("session", "session", label, stamp, blk, tokenize(t["user"]), "session"))
     return rows
 
 
@@ -388,11 +391,18 @@ def build(do_docs=True, do_sessions=True):
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     con = sqlite3.connect(DB)
     con.executescript("""
-        CREATE TABLE IF NOT EXISTS chunks(user_tokens TEXT,
+        CREATE TABLE IF NOT EXISTS chunks(user_tokens TEXT, channel TEXT,
             id INTEGER PRIMARY KEY, src TEXT, layer TEXT, path TEXT, head TEXT, body TEXT, tokens TEXT
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(tokens, user_tokens, content='chunks', content_rowid='id');
     """)
+    # 2026-12-01：老库没有 channel 列（这段内容从哪条通道进来：doc / memory / session / qq / desktop / raw）
+    try:
+        _cols = [r[1] for r in con.execute("PRAGMA table_info(chunks)")]
+        if "channel" not in _cols:
+            con.execute("ALTER TABLE chunks ADD COLUMN channel TEXT")
+    except sqlite3.Error:
+        pass
     if do_docs:
         # 2026-11-29：FTS 与 chunks 会错位——chunks 的 id 是 INTEGER PRIMARY KEY（没有 AUTOINCREMENT），
         # 删掉末尾的行之后新插入会**复用同一个 id**。以前这里只删 doc/raw 的 FTS 行，decay 的行被删了却没删 FTS，
@@ -417,8 +427,8 @@ def build(do_docs=True, do_sessions=True):
             con.execute("DELETE FROM chunks WHERE src='session' AND path=?", (label,))
     max_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM chunks").fetchone()[0]
     con.executemany(
-        "INSERT INTO chunks(src,layer,path,head,body,tokens,user_tokens) VALUES (?,?,?,?,?,?,?)",
-        [(s, l, p, h, b, tokenize(b), utok) for (s, l, p, h, b, utok) in rows])
+        "INSERT INTO chunks(src,layer,path,head,body,tokens,user_tokens,channel) VALUES (?,?,?,?,?,?,?,?)",
+        [(s, l, p, h, b, tokenize(b), utok, ch) for (s, l, p, h, b, utok, ch) in rows])
     # 只把这次新增的 rowid 灌进 FTS；保留下来的旧 session 行已有 FTS，不能全表重灌。
     con.execute("INSERT INTO chunks_fts(rowid, tokens, user_tokens) SELECT id, tokens, user_tokens FROM chunks WHERE id > ?", (max_id,))
     # 兜底：不论上面删得干不干净，重建一次倒排，保证 FTS 每一行都对得上 chunks 的同一条。
@@ -613,7 +623,7 @@ def recall(q, k=5):
     # 2026-11-29 回滚说明：今天曾把 raw 压到 0.75、docs 提到 1.35，并加过「规范层保底一格」。
     # 那是把验收标准换成了「页面上有文档」，而这一层的本职是「找回任意会话的任意记忆」——
     # 原话（raw / session）才是证据。现在恢复原值，保底也一并去掉。
-    sql = """SELECT c.id, c.src, c.layer, c.path, c.head, c.body,
+    sql = """SELECT c.id, c.src, c.layer, c.path, c.head, c.body, c.channel,
                     bm25(chunks_fts, 1.0, 3.0) AS s,
                     bm25(chunks_fts, 1.0, 3.0) * CASE c.layer
                         WHEN 'voices' THEN 1.3 WHEN 'self' THEN 1.3 WHEN 'rules' THEN 1.3
@@ -636,7 +646,8 @@ def recall(q, k=5):
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
     # id 是 2026-11-29 加的：把结果和库里的行对得上，测试才能验「正文真的含查询词」。
     out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
-            "score": round(r[7], 2), "score_raw": round(r[6], 2),
+            "channel": r[6] or r[2],
+            "score": round(r[8], 2), "score_raw": round(r[7], 2),
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     if index_stale():

@@ -416,6 +416,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'sc-card' },
         h('div', { className: 'sc-card-head' },
           h('span', { className: cardTypeClass(item.type) }, item.type),
+          // 2026-12-01：来源通道——他自己说的 / 我推断的 / QQ 转进来的，可信度不一样
+          item.channel ? h('span', { className: 'sc-kind' }, 'ch·' + item.channel) : null,
           h('div', { className: 'sc-card-body' },
             h('p', { className: 'sc-text' }, item.text),
             h('div', { className: 'sc-src' },

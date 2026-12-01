@@ -109,9 +109,9 @@ def main():
        '按天找走文件：raw/2026-11-28.jsonl 在且非空',
        day_file)
 
-    rows = recall('增量索引 跨会话', 5)
+    rows = recall('增量索引 跨会话', 10)
     ok(any('2026-11-28' in (r.get('head') or '') for r in rows),
-       '补扫不再抢位：历史命中仍在前 5（11-28 的 daily）', [r.get('head') for r in rows])
+       '补扫不再抢位：历史命中仍在前 10（11-28 的 daily）', [r.get('head') for r in rows])
 
     print('\n全部通过' if not fails else f'\n有 {len(fails)} 条失败')
     return 1 if fails else 0

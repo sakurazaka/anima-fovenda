@@ -27,6 +27,8 @@ const BACKUP_DIR = path.join(P.memory, '.pre-route')
 // 2026-11-30：建议去向。投料的人最清楚「这条该去哪」，不写下来就只剩一个待判断的条目。
 // 取值不是猜的：facts / self / voices 是长期层，decay 是热层（每晚快照），rules 是每轮纪律，ops 是本机运维。
 const HOMES = new Set(['facts', 'self', 'voices', 'decay', 'rules', 'ops'])
+// 2026-12-01：来源通道。可信度不一样——他自己说的、我从对话里推断的、QQ 外人转进来的，收的人得看得出来。
+const CHANNELS = new Set(['owner', 'agent', 'qq', 'web'])
 const TYPES = new Set(['事实', '偏好', '承诺', '推断'])
 
 // 长期层的三个去处。fact 是有小节的结构化 bullets —— 所以「收进 facts」不是 append，
@@ -151,11 +153,13 @@ function add(text, opt) {
       id: newId(), at: now(), text, type, src: opt.src,
       imp: Number(opt.imp) || 3, suggestedImp: Number(opt.imp) || 3,
       suggest, suggestWhy: opt.why ? String(opt.why) : null,
+      channel: CHANNELS.has(String(opt.channel || '').trim()) ? String(opt.channel).trim() : 'agent',
       status: 'pending', decidedAt: null, reason: null,
     }
     rows.push(rec); write(rows)
     console.log('已入待审：' + rec.id + '（' + type + '，等待收/扔）')
     // 判据放在执行点：写的时候一定看得到，不进每轮注入。
+    if (!opt.channel) console.log('  · 没给 --channel：默认按 agent（我推断的）记；他自己说的用 owner，QQ 转进来的用 qq，网页抄的用 web')
     if (!suggest) console.log('  · 没给 --suggest：建议补一个去向（facts / self / voices / decay / rules / ops），否则收的人得自己猜')
     console.log('  · 只记「关于他 / 关系 / 会改变判断的结论」；运维知识写 ops，过程写 CHANGELOG')
   })
@@ -170,6 +174,7 @@ function list(all) {
     console.log(`    来源：${r.src} · 建议 imp ${r.suggestedImp == null ? r.imp : r.suggestedImp}${r.to ? ' · 去处：' + r.to + (r.section ? ' / ' + r.section : '') : ''}${r.reason ? ' · 理由：' + r.reason : ''}`)
     if (r.status === 'pending' && (r.suggest || r.suggestWhy)) {
       console.log(`    建议去向：${r.suggest || '（未给）'}${r.suggestWhy ? ' · ' + r.suggestWhy : ''}`)
+      console.log(`    通道：${r.channel || 'agent'}`)
     }
   }
 }
@@ -393,4 +398,4 @@ else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(op
 else if (cmd === 'reject') decide(rest[0], 'rejected', opt.reason, 0, whoami(opt))
 else if (cmd === 'stats') stats()
 else if (cmd === 'suggest') setSuggest(opt.id || rest[0], opt.to, opt.why)
-else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats')
+else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats   （add 支持 --channel owner|agent|qq|web）')
