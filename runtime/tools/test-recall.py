@@ -131,9 +131,23 @@ def main():
     ymd = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
     ok(ymd in (exp.stdout or ''), f'「昨天」翻成 {ymd}', (exp.stdout or '').strip())
 
-    # 2026-11-29 实测修正：日期不是可靠的检索词——jieba 会把 "2026-11-28" 拆成
+    # 2026-11-29 的旧结论：日期不是可靠的检索词——jieba 会把 "2026-11-28" 拆成
     # 2026 / - / 11 / - / 28，于是任何含 "2026" 的块都能命中，排名被今天的会话淹没。
-    # 按天找的正确路径是**开文件**，不是 recall。这条断言改成验文件契约。
+    # 2026-12-05 改成「日期在分词前抠出来、当 FTS 短语用」之后，这条不再成立，
+    # 下面改成直接验 recall 能按天取（#71 的验收面）。开文件那条契约继续留着——
+    # 它最快、且不依赖索引状态，两条路不冲突。
+    rows = recall('2026-10-28', 12)
+    dated = [r for r in rows if r.get('id') and '2026-10-28' in (body_of(r.get('id')) or '')]
+    ok(len(dated) >= 6, '按日期 recall 有结果（≥6 条那天）', len(dated))
+    ok(any(r.get('layer') == 'diary' for r in dated),
+       '按日期 recall 能取到那天的日记块（#71 本体）', [r.get('layer') for r in rows])
+    stray = [r.get('layer') for r in rows if not r.get('note') and r not in dated]
+    ok(not stray, '按日期 recall：结果没有串到别的日子', stray[:3])
+    ok(any('2026-10-28' in (body_of(r.get('id')) or '') for r in recall('10月28日', 12) if r.get('id')),
+       '不带年份的「10月28日」也能补上年份对上', '')
+    ok(bool(recall('2026-10-28 量子纠缠', 5)),
+       '日期圈空了会退宽松口径，不会直接把结果清零', '')
+
     raw_dir = os.path.join(DATA, 'memory', 'raw')
     day_file = os.path.join(raw_dir, '2026-11-28.jsonl')
     ok(os.path.exists(day_file) and os.path.getsize(day_file) > 1000,

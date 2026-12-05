@@ -172,8 +172,57 @@ def expand_relative_dates(text, today=None):
         if word in out:
             d = t - datetime.timedelta(days=back)
             # 直接换掉、不留原词：「昨天」这个 token 只会命中今天讨论它的对话
-            out = out.replace(word, d.isoformat())
-    return out
+            # 2026-12-05：前后补空格。原来「昨天在干什么」会拼成
+            # 「2026-12-04在干什么」，日期和后面的字粘在一起，分词容易切歪。
+            out = out.replace(word, " " + d.isoformat() + " ")
+    return " ".join(out.split()) or out
+
+
+# 2026-12-05（#71 收口）：日期必须整段走，不能交给 jieba 拆成数字。
+# 11-29 的结论是「日期不是可靠的检索词，按天找该开文件」——那是被
+# `2026 OR 10 OR 28` 逼出来的绕路，不是日期本身没用。现在在分词之前就把
+# 日期抠出来当 FTS 短语（"2026-10-28" 在倒排里是相邻的三个 token，短语能对上）。
+_DATE_YMD = re.compile(r"(?<!\d)(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?!\d)")
+_DATE_MD = re.compile(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日(?!\d)")
+
+
+def extract_dates(q, today=None):
+    """把查询里的日期抠出来，归一成 YYYY-MM-DD；返回 (剩下的查询, [日期...])。
+
+    只写「10月28日」不带年份的，补今年和去年两个候选——日记跨年也不漏。
+    日期之外的词照旧交给 jieba。
+    """
+    if not q:
+        return q, []
+    found = []
+    t = today or datetime.date.today()
+
+    def _valid(y, mo, d):
+        try:
+            datetime.date(y, mo, d)
+            return True
+        except ValueError:
+            return False
+
+    def _ymd(m):
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if not _valid(y, mo, d):
+            return m.group(0)
+        found.append("%04d-%02d-%02d" % (y, mo, d))
+        return " "
+
+    def _md(m):
+        mo, d = int(m.group(1)), int(m.group(2))
+        yrs = [y for y in (t.year, t.year - 1) if _valid(y, mo, d)]
+        if not yrs:
+            return m.group(0)
+        found.extend("%04d-%02d-%02d" % (y, mo, d) for y in yrs)
+        return " "
+
+    rest = _DATE_YMD.sub(_ymd, q)
+    rest = _DATE_MD.sub(_md, rest)
+    uniq = list(dict.fromkeys(found))[:3]
+    return rest, uniq
 
 
 def expand_query(q):
@@ -599,9 +648,13 @@ def recall(q, k=5):
         print("[]")
         print("索引是空的（0 块）：先确认 memory/raw 或文档里有过内容，再跑 build --docs")
         return
-    toks = [x for x in jieba.cut(expand_query(expand_relative_dates(q))) if x.strip()]
+    qx = expand_query(expand_relative_dates(q))
+    # 2026-12-05：日期先抠出来走短语，剩下的词再交给 jieba——
+    # 否则 "2026-10-28" 会被拆成 2026 / - / 10 / 28 再 OR 起来，等于没过滤。
+    qx, dates = extract_dates(qx)
+    toks = [x for x in jieba.cut(qx) if x.strip()]
     toks = list(dict.fromkeys(toks))
-    if not toks:
+    if not toks and not dates:
         print("[]")
         print("空查询", file=sys.stderr)
         return
@@ -613,9 +666,16 @@ def recall(q, k=5):
         t2 = t.replace('"', '').strip()
         if t2:
             clean.append(t2)
-    if not clean:
-        print("[]"); return
-    match = " OR ".join('"' + t.replace('"', '""') + '"' for t in clean)
+    tok_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in clean)
+    date_expr = " OR ".join('"' + d + '"' for d in dates)
+    if dates and clean:
+        # 带了日期就先把那天圈出来（AND），别让"含这几个数字的块"混进来。
+        match = "(" + date_expr + ") AND (" + tok_expr + ")"
+        match_loose = "(" + date_expr + ") OR (" + tok_expr + ")"   # 圈空了才退这一步
+    elif dates:
+        match = match_loose = date_expr
+    else:
+        match = match_loose = tok_expr
     # 2026-11-07：加层权重。bm25 是负数（越负越相关），所以 ×1.3 是提权、×0.95 是压后。
     # 为什么加：日记 110 块、会话 474 块，体量大的层关键词密度高，会把 voices / self / rules
     # 这些"规范层"挤到第 2-3 位；而查"他的原话 / 我犯过的错"时，规范层才是权威。
@@ -635,7 +695,15 @@ def recall(q, k=5):
              ORDER BY ws
              LIMIT ?"""
     try:
-        rows = con.execute(sql, (match, k)).fetchall()
+        # 只给日期、没别的词时多取一大把：同一天里 decay 常有几十条短句，按 k 截断
+        # 会先被它们占满，日记/原话整段挤不进来（实测 10-28 那天 diary 17 块，
+        # 前 60 名里只进了 2 块）。
+        pool = 200 if (dates and not clean) else k
+        rows = con.execute(sql, (match, pool)).fetchall()
+        # 2026-12-05：日期圈得太死（那天没聊这个词）就先空着，退到宽松口径再来一次，
+        # 别让加日期反而把结果清零。
+        if not rows and match_loose != match:
+            rows = con.execute(sql, (match_loose, pool)).fetchall()
     except sqlite3.Error as e:
         # 兜底：万一还有别的字符把语法弄坏，别把 traceback 丢给上层（那里面带本机绝对路径）
         con.close()
@@ -643,6 +711,19 @@ def recall(q, k=5):
         print("检索语法被拒：" + str(e), file=sys.stderr)
         return
     con.close()
+    if dates and not clean and len(rows) > k:
+        # 「某天」问的是那天整体，不是那天里最像某句的 5 条：每层最多 3 条再排，
+        # 让日记、原话、当时的结论都有位置（不做规范层保底，只限流的偏科）。
+        seen_layer, kept = {}, []
+        for r in rows:
+            lay = r[2]
+            if seen_layer.get(lay, 0) >= 3:
+                continue
+            seen_layer[lay] = seen_layer.get(lay, 0) + 1
+            kept.append(r)
+            if len(kept) >= k:
+                break
+        rows = kept
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
     # id 是 2026-11-29 加的：把结果和库里的行对得上，测试才能验「正文真的含查询词」。
     out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
@@ -650,7 +731,10 @@ def recall(q, k=5):
             "score": round(r[8], 2), "score_raw": round(r[7], 2),
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
-    if index_stale():
+    # 2026-12-05：问的是别的日子就别补扫了——补扫给的是今天的原话，
+    # 而今天的原话里只要提过那串数字（比如现在正在聊 10-28），就会被算成「命中」。
+    skip_fill = bool(dates) and datetime.date.today().isoformat() not in dates
+    if index_stale() and not skip_fill:
         # 2026-11-29 修：补扫的「最近 raw」以前拼在最前面再截断，于是今天自己的对话
         # 把历史命中全挤掉了（查「昨天在干什么」，前三条全是刚才的元对话）。
         # 现在只填空位、最多 2 条——兜底不该抢主结果的位置。
