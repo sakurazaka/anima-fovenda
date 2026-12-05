@@ -161,6 +161,7 @@ function add(text, opt) {
     // 判据放在执行点：写的时候一定看得到，不进每轮注入。
     if (!opt.channel) console.log('  · 没给 --channel：默认按 agent（我推断的）记；他自己说的用 owner，QQ 转进来的用 qq，网页抄的用 web')
     if (!suggest) console.log('  · 没给 --suggest：建议补一个去向（facts / self / voices / decay / rules / ops），否则收的人得自己猜')
+    if (suggest === 'ops' || suggest === 'decay') console.log('  · 提醒：场景限定的内容（画图 / 写日记 / 改提示词这种）不进队列——直接写 docs/ 里那份文档')
     console.log('  · 只记「关于他 / 关系 / 会改变判断的结论」；运维知识写 ops，过程写 CHANGELOG')
   })
 }

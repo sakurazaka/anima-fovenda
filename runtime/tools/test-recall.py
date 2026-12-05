@@ -58,18 +58,49 @@ CASES = ['必带段', '雨夜便利店', 'TTS 音色', '看片流程 唤醒']
 QUOTES = ['珍惜现在这份心情', '合図', '所有话题的中心']
 
 
+def query_terms(q):
+    """按空白切；过长又没空格的中文串再交给 jieba 细分。
+
+    2026-12-03 修：原来只用 q.split()，遇到「雨夜便利店」这种没空格的查询就退化
+    成一个整串的字面匹配，正文写成「雨夜，便利店」就被误判成错位。
+    只对长中文串细分，短词（TTS / 音色）保持原样，免得把正常用例搞红。
+    """
+    def is_cjk(s):
+        return all('\u4e00' <= ch <= '\u9fff' for ch in s)
+
+    terms = []
+    for tok in q.split():
+        if len(tok) >= 4 and is_cjk(tok):
+            parts = [tok]
+            try:
+                import jieba
+                parts = [w for w in jieba.lcut(tok) if w.strip()] or [tok]
+            except Exception:
+                pass
+            if len(parts) == 1:
+                # jieba 没切开（整串在词典里），退一步用双字滑窗：
+                # 判定只要求命中其中之一，够用来发现 FTS 与 chunks 串行。
+                parts = [tok[i:i + 2] for i in range(len(tok) - 1)]
+            terms.extend(parts)
+            continue
+        terms.append(tok)
+    return [t for t in terms if t.strip()]
+
+
 def main():
     print('— 对齐不变量 & 有结果 —')
     for q in CASES:
         rows = recall(q, 5)
         ok(len(rows) > 0, f'「{q}」有结果', rows)
-        terms = [t for t in q.split() if t]
+        terms = query_terms(q)
         bad = []
         for r in rows:
             cid = r.get('id')
             if not cid:
                 continue
             body = body_of(cid)
+            # 判定放宽成「命中任意一个词」：验证的本意是「FTS 与 chunks 没串行」，
+            # 不是「正文逐字包含整句查询」。查得到任何一个实时词就说明没串。
             if body and not any(t in body for t in terms):
                 bad.append((r.get('layer'), (r.get('head') or '')[:16]))
         ok(not bad, f'「{q}」每条结果的正文都真的含查询词（错位检测）', bad[:3])
