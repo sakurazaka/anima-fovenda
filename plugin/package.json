@@ -1,6 +1,6 @@
 {
   "name": "anima-fovenda",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "description": "Memory review console as a DeepSeek Harness panel: pending facts, decay, facts/self/voices, memo, rules, and search.",

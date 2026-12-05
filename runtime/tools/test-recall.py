@@ -134,13 +134,13 @@ def main():
     # 2026-11-29 的旧结论：日期不是可靠的检索词——jieba 会把 "2026-11-28" 拆成
     # 2026 / - / 11 / - / 28，于是任何含 "2026" 的块都能命中，排名被今天的会话淹没。
     # 2026-12-05 改成「日期在分词前抠出来、当 FTS 短语用」之后，这条不再成立，
-    # 下面改成直接验 recall 能按天取（#71 的验收面）。开文件那条契约继续留着——
+    # 下面改成直接验 recall 能按天取（按日期检索的验收面）。开文件那条契约继续留着——
     # 它最快、且不依赖索引状态，两条路不冲突。
     rows = recall('2026-10-28', 12)
     dated = [r for r in rows if r.get('id') and '2026-10-28' in (body_of(r.get('id')) or '')]
     ok(len(dated) >= 6, '按日期 recall 有结果（≥6 条那天）', len(dated))
     ok(any(r.get('layer') == 'diary' for r in dated),
-       '按日期 recall 能取到那天的日记块（#71 本体）', [r.get('layer') for r in rows])
+       '按日期 recall 能取到那天的日记块', [r.get('layer') for r in rows])
     stray = [r.get('layer') for r in rows if not r.get('note') and r not in dated]
     ok(not stray, '按日期 recall：结果没有串到别的日子', stray[:3])
     ok(any('2026-10-28' in (body_of(r.get('id')) or '') for r in recall('10月28日', 12) if r.get('id')),

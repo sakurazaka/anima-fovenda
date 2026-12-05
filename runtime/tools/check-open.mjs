@@ -111,7 +111,7 @@ const CHECKS = {
   pointer_target: () => {
     const rows = readJsonl(P.decay).filter((r) => r.state !== 'archived' && r.pointerFor)
     if (!rows.length) return { pass: true, detail: 'ok（没有指针条目）', how: null }
-    const root = path.dirname(P.memory)
+    const root = path.dirname(P.memory)          // 指针的 target 是相对 <DATA> 写的，别改成上一层
     const bad = []
     for (const r of rows) {
       if (!r.target) { bad.push(r.id + ' 没写 target'); continue }
@@ -123,6 +123,49 @@ const CHECKS = {
       pass: bad.length === 0,
       detail: bad.length ? bad.slice(0, 3).join('；') : 'ok（' + rows.length + ' 条指针目标都在）',
       how: '文件挪了就更新：memctl set <id> --target "相对路径#节" --verified；指针指到旧位置等于没有指针',
+    }
+  },
+
+  // 开发布局的两项一致性：发布包里包名不带 @local/，所以只在开发副本里跑。
+  // 判据是「开发标记文件」在不在（它不随发布包走），而不是包名本身——
+  // 否则包名一旦被覆盖，检查会跟着一起失效。
+  plugin_dev_intact: () => {
+    const root = path.dirname(path.dirname(P.memory))          // <DATA> 的上一层
+    if (!fs.existsSync(path.join(root, 'plugin', 'LOCAL-MOTHER.md'))) {
+      return { pass: true, detail: '跳过（发布布局）', how: null }
+    }
+    const pkg = path.join(root, 'plugin', 'package.json')
+    const client = path.join(root, 'plugin', 'client.js')
+    const bad = []
+    try {
+      const j = JSON.parse(fs.readFileSync(pkg, 'utf8'))
+      if (!String(j.name || '').startsWith('@local/')) bad.push('package.json 的 name 缺 @local/ 前缀：' + j.name)
+    } catch { bad.push('plugin/package.json 读不出来') }
+    try {
+      const src = fs.readFileSync(client, 'utf8')
+      if (!src.includes("id: '@local/")) bad.push('client.js 的注册 id 缺 @local/ 前缀（像是发布版的写法）')
+    } catch { bad.push('plugin/client.js 读不出来') }
+    return {
+      pass: bad.length === 0,
+      detail: bad.length ? bad.join('；') : 'ok（开发记号都在）',
+      how: '开发副本里包名与注册 id 都必须带 @local/ 前缀；发布副本是去掉前缀的产物，不能反向覆盖',
+    }
+  },
+
+  // 数据目录根下不许长出走配置的项目（实验、片子、临时工程）——它们该放别的盘。
+  af_root_clean: () => {
+    const root = path.dirname(path.dirname(P.memory))
+    if (!fs.existsSync(path.join(root, 'plugin', 'LOCAL-MOTHER.md'))) {
+      return { pass: true, detail: '跳过（发布布局）', how: null }
+    }
+    const ALLOW = new Set(['data', 'plugin', 'dist', 'preview', 'probe', 'archive', 'backup'])
+    let dirs = []
+    try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) } catch { }
+    const stray = dirs.filter((d) => !ALLOW.has(d))
+    return {
+      pass: stray.length === 0,
+      detail: stray.length ? '根下多出目录：' + stray.join('、') : 'ok（' + dirs.length + ' 个目录都在白名单里）',
+      how: '独立项目放数据目录之外；确实该常驻的，往这里的 ALLOW 里加',
     }
   },
 
