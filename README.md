@@ -36,7 +36,6 @@ This is built for **coverage, completeness and continuity — not full automatio
 
 - **The queue ignores provenance** (small talk and real decisions queue alike). That is deliberate: what matters is not *what enters the queue*, but **who decides where it goes** — you, or you and the agent together.
 - **Injection goes back to the source, never to a summary.** What gets pulled in is the **full `raw` log and its index** — a callback all the way to the original words. A summary may be the door; it is never the evidence. Treat a model-written summary as fact and the memory starts feeding on itself.
-- **Isolation by task type.** Each kind of work gets its own notes and its own skill, so noise stays in its own box instead of bleeding across. Third-party users and agents are better off doing the same.
 - **Decay is not in the system prompt.** It is a memory block pulled once a night, not injected every turn. So a badly written entry cannot contaminate every turn on the spot; when you spot something wrong in the console you can look, ask the agent to cross-check, and prune.
 - **No in-window cutting**: after a topic switch the old material stays in context. Want it clean? Open a new window and use the handoff — an explicit action, not an automatic guess.
 - **Mood stays out of the context.** Verbatim words live in `raw`, feelings live in the diary; neither is injected. First, because compressing a feeling into a label is already fabrication; second, because loading a pile of emotion into the context breaks judgement before it helps it. To restore how a day felt, read the diary — do not ask the model to guess.
@@ -45,6 +44,10 @@ This is built for **coverage, completeness and continuity — not full automatio
 In one line: **coverage, completeness and continuity over full automation** — automation traded for stability, levers kept for correction. This is not "smarter memory" — it is memory you can audit and prune.
 
 **An example**: one day an important entry is archived by mistake. A tier count in the routine check drops while the change log shows nothing — numbers that disagree are the lead. Follow the id, see the whole trail, restore from backup, add an assertion so it cannot recur. Black boxes fail too; they just do not tell you, and they do not hand you an id.
+
+### One piece of usage advice (not a feature of this plugin)
+
+**One session per task, and separate notes and skills per kind of task.** The plugin does none of this for you and it is not something it ships — it is how you run your own windows. The reason is noise: unrelated tasks share one context, which bends judgement first and costs tokens second. Splitting sessions means re-establishing context, and lowering that cost is one of the reasons this memory exists — an earlier topic is still reachable from a new window, and what carries over is facts and reasons.
 
 **License:** MIT · **Author:** 桜坂珠洲音 · **Package:** `anima-fovenda` · **API:** `/anima-fovenda/api`
 
