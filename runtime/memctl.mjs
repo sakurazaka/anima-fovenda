@@ -7,7 +7,7 @@
 //   node memctl.mjs stats
 //
 // 2026-11-01 修两个洞：
-//   ① inject 从前没被任何地方调用 → 现在写进看片流程第 0 步
+//   ① inject 从前没被任何地方调用 → 现在由外部定时流程在开始时调一次
 //   ② 读取从不续命 → inject 读到的条目 clarity +0.15、lastUsed 更新
 //   ③ 规则改了：imp>=4 永不自动归档（只掉到 0.4 见底）；imp=3 要 90 天没被读才归档；imp<=2 仍 30 天
 import fs from 'node:fs'

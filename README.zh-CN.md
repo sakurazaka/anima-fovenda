@@ -63,7 +63,7 @@ unit-test.mjs     客户端纯函数测试
 LICENSE
 ```
 
-**不含：** 任何真实记忆、日记、人格、规则、备忘、handoff；也不含定时任务、自动备份、看片/inject 流程。这些都属于具体部署。待审队列也不会自己长条目，必须由外部的 agent / CLI 调 `pending.mjs add`。
+**不含：** 任何真实记忆、日记、人格、规则、备忘、handoff；也不含定时任务与自动备份。这些都属于具体部署。待审队列也不会自己长条目，必须由外部的 agent / CLI 调 `pending.mjs add`。
 
 **动手写之前先读 [docs/FILES.md](docs/FILES.md)**：哪个文件放什么、四条判断法、三种最常见的放错地方。
 
@@ -171,7 +171,7 @@ curl "http://127.0.0.1:<port>/anima-fovenda/api?action=state"
 - **规则** 默认是空的，直到你往 `identity/rules.md` 写内容；空文件 = 不注入规则。
 - **人格** 默认可能为空，直到 `identity/persona.md` 有内容、并且有快照。
 - **记忆 / 备忘** 在全新数据根上可能是空的，正常。
-- 装完**不会**自动获得定时任务、自动备份、看片/inject 流程，这是正常的。
+- 装完**不会**自动获得定时任务与自动备份，这是正常的。
 
 ## 故障排查
 
@@ -304,7 +304,7 @@ python D:\anima-data\tools\mem-index.py build --docs
 
 如果你确实用了 OS 计划任务：它的环境和交互式不同，PATH 里常常没有 node/python，命令里写绝对路径；`PYTHONPATH` 指到 `tools\pylibs`，`PYTHONIOENCODING=utf-8`。
 
-## 让机器替你盯（可选）
+## 可选的未结问题台账
 
 `tools\check-open.mjs`：把「报错」变成**有状态**的东西。检查不通过就登记，之后每次跑都重提；检查通过就**自动结案**——不需要谁记得去删，否则「等人删」和「等人看报告」是同一个依赖。
 

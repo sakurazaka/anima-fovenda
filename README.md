@@ -65,7 +65,7 @@ unit-test.mjs     pure client tests
 LICENSE
 ```
 
-**Not included:** any real memory, diaries, persona, rules, memo, handoff notes, scheduled tasks, automatic backups, or the author's watch/inject flow. Those are deployment-specific. The pending queue also does not feed itself: an external agent or CLI must call `pending.mjs add`.
+**Not included:** any real memory, diaries, persona, rules, memo, handoff notes, scheduled tasks or automatic backups. Those are deployment-specific. The pending queue also does not feed itself: an external agent or CLI must call `pending.mjs add`.
 
 **Before writing anything** read [docs/FILES.md](docs/FILES.md): it lists which file holds what, the four questions that decide where a new note goes, and the three most common misplacements.
 
@@ -169,7 +169,7 @@ curl "http://127.0.0.1:<port>/anima-fovenda/api?action=state"
 - **Rules** is empty until you put text in `identity/rules.md`; an empty file means no injected rules.
 - **Persona** may be empty until you put a persona in `identity/persona.md` and create a snapshot.
 - **Memory / Memo** may be empty on a fresh data root; that is normal.
-- There are **no scheduled tasks, automatic backups, or watch/inject flows** after install. That is expected.
+- There are **no scheduled tasks or automatic backups** after install. That is expected.
 
 ### Troubleshooting
 
@@ -313,9 +313,7 @@ python D:\anima-data\tools\mem-index.py build --docs
 
 If you do use an OS scheduler: its environment differs from your shell — PATH usually lacks node/python, so use absolute paths; point `PYTHONPATH` at `tools\pylibs` and set `PYTHONIOENCODING=utf-8`.
 
-Scheduled tasks have a different environment: PATH often lacks node/python, so use absolute paths; set `PYTHONPATH` to `tools\pylibs` and `PYTHONIOENCODING=utf-8`.
-
-## Let the machine keep watch (optional)
+## Optional: an open-issue ledger
 
 `tools\check-open.mjs` turns "an error was reported" into **state**. A failing check is registered; every later run mentions it again; a passing check **closes it automatically** — nobody has to remember to delete it, because "waiting for someone to delete" and "waiting for someone to read the report" are the same dependency.
 

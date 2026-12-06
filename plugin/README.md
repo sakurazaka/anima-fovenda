@@ -33,7 +33,7 @@ memo.mjs set                → 改 MEMO 状态
 memctl.mjs imp              → 改权重并写审计
 ```
 
-> 插件本身**不含定时任务、自动备份或看片流程**；这些是本机外部配置，其他部署默认没有。待审队列也不会自己长条目：投料由使用者的 agent / CLI 决定。
+> 插件本身**不含定时任务，也不含自动备份**；这些是部署方自己的外部配置，其他部署默认没有。待审队列也不会自己长条目：投料由使用者的 agent / CLI 决定。
 
 ## 2. 前置条件
 
@@ -213,6 +213,6 @@ node data\tools\check-patch-ids.mjs
 5. host 改动必须重启 DSH；client 改动刷页面即可。
 6. `/anima-fovenda/api` 只适合本机使用，不要暴露到公网。
 7. 「检索」依赖 Python 索引；没装依赖时该 tab 会报错，不影响其它 tab。
-8. 插件不含定时任务、自动备份或看片流程；22:00 备份、日记推送、inject 之类都是本机外部配置，不随插件安装。
+8. 插件不含定时任务与自动备份；定时备份、推送、inject 之类都是部署方自己的外部配置，不随插件安装。
 9. raw 捕获默认开启，写 `memory/raw/YYYY-MM-DD.jsonl`；`mem-index` 以低权重把 user/assistant 文本索引进检索，不自动注入。设 `ANIMA_RAW=0` 可关闭。超过 30 天的日文件可手动跑 `tools/raw-cold.mjs` 压成 `.jsonl.gz`；只压缩，不自动删除。
 10. 人格默认只在「人格」页展示；设 `ANIMA_PERSONA_SECTION=1` 才会把 `identity/persona.md` 注册成 system prompt section。已有非空 `personaPrefix` 的部署不要开，否则人格注入两遍。
