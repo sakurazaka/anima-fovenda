@@ -374,7 +374,7 @@ async function buildState(ctx) {
 
   const snapshots = paths.find((p) => p.key === 'snapshots')
 
-  // 索引年龄（2026-11-29）：索引只在定时任务里重建，所以「今天但还没到 22:00」的内容
+  // 索引年龄：索引只在定时任务里重建，所以「今天但还没重建过」的内容
   // 不在任何块列表里。这里只做 stat，不跑 python，目的是让人一眼看出「索引落后几天」。
   const index = await indexAge(ctx)
 
