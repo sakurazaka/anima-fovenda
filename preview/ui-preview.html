@@ -163,6 +163,9 @@
   .done-meta{font-family:var(--mono);font-size:10.5px;color:var(--muted);text-align:right;white-space:nowrap}
 
   /* persona */
+  .btn-xs{padding:2px 7px;font-size:11px;border-radius:6px}
+  .ops-cell{white-space:nowrap}
+  .ops-cell .btn-xs{margin-right:2px}
   .diff{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:11px;overflow:hidden;font:12px/1.7 var(--mono);background:var(--surface)}
   .diff-head{background:var(--surface-2);color:var(--muted);font-size:11px;padding:8px 12px;border-bottom:1px solid var(--border)}
   .diff-head:first-child{border-right:1px solid var(--border)}
@@ -457,62 +460,97 @@
         <section class="view" data-view="memory">
           <div class="page-head">
             <h1><svg class="h-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l7 3.5-7 3.5-7-3.5L10 3z"/><path d="M3 10l7 3.5 7-3.5"/><path d="M3 13.5l7 3.5 7-3.5"/></svg>记忆</h1>
-            <p class="lead">这一页看两层：衰减层是带权重、会归档的日常记忆；长期层是 facts / self / voices，只读。imp 越高越重要、越抗衰减，低 imp 才会先归档；标签颜色按危险度走：蓝/青=稳，灰=中间，橙/红=接近归档。写入口仍然只走 pending.mjs / memctl.mjs。</p>
+            <p class="lead">这一页看三层：衰减层是带权重、会归档的日常记忆；长期层是 facts / self / voices，只读；知识库是 ops / role / docs 的改动视图与全文查看。imp 越高越重要、越抗衰减，低 imp 才会先归档；标签颜色按危险度走：蓝/青=稳，灰=中间，橙/红=接近归档。写入口仍然只走 pending.mjs / memctl.mjs。</p>
           </div>
           <div class="memory-panel">
             <div class="subtabs">
               <button class="subtab active" type="button" data-mem="decay">衰减层</button>
               <button class="subtab" type="button" data-mem="long">长期层</button>
+              <button class="subtab" type="button" data-mem="kb">知识库</button>
             </div>
 
             <div class="mem-view active" data-memview="decay">
-              <p class="lead">共 113 条，其中活跃 111 条、归档 2 条；imp ≥ 4 的 84 条永不自动归档，被读到会续命，久不读会掉清晰度。</p>
-              <p class="lead">「距归档」列按 memctl 的规则算：clarity 掉到门槛、且满足年龄条件，才移出活跃层（仍在 decay 档，不再注入）。门槛是 max(0.1, 该档下限)：imp≤2 是 0.1（30 天）、imp3 是 0.15（90 天）、imp≥4 永不。现在会归档的是 29 条。</p>
-              <p class="lead">左边那个数字可以改：imp 是我给的估计，估错了你直接调。改它有两个后果 —— 寿命（掉多快、会不会归档）和注入优先级（会挤占注入预算；本机是每天一次的自动化任务按 800 字注入，其他部署按自己的注入配置）。每次改动都记在 imp-log.jsonl。</p>
+              <p class="lead">共 39 条：<b>活跃 9 条</b>、<b>归档 30 条</b>。imp ≥ 4 的 5 条永不自动归档；归档条目不进注入，但检索命中时会当场写「已过期，别当依据」。</p>
+              <p class="lead">「操作」列是处置入口——标过期 / 归档 / 标错 / 失效… / 退场；归档那一块可「归位→」或「复活」。归档默认折叠，点开按需加载。</p>
               <div class="dist" aria-label="imp 分布">
-                <div class="dist-label">imp 分布 · 活跃 111 条</div>
+                <div class="dist-label">imp 分布 · 活跃 9 条</div>
                 <div class="dist-bar">
-                  <span class="seg s5" style="flex:53"></span>
-                  <span class="seg s4" style="flex:31"></span>
-                  <span class="seg s3" style="flex:15"></span>
-                  <span class="seg s2" style="flex:10"></span>
-                  <span class="seg s1" style="flex:4"></span>
+                  <span class="seg s5" style="flex:2"></span>
+                  <span class="seg s4" style="flex:3"></span>
+                  <span class="seg s3" style="flex:2"></span>
+                  <span class="seg s2" style="flex:2"></span>
                 </div>
                 <div class="dist-legend">
-                  <span><i class="s5"></i>5 · 53</span>
-                  <span><i class="s4"></i>4 · 31</span>
-                  <span><i class="s3"></i>3 · 15</span>
-                  <span><i class="s2"></i>2 · 10</span>
-                  <span><i class="s1"></i>1 · 4</span>
+                  <span><i class="s5"></i>5 · 2</span>
+                  <span><i class="s4"></i>4 · 3</span>
+                  <span><i class="s3"></i>3 · 2</span>
+                  <span><i class="s2"></i>2 · 2</span>
                 </div>
               </div>
-              <div class="toolbar"><button class="btn" type="button" data-demo>全部（113）</button></div>
+              <div class="toolbar"><button class="btn" type="button" data-demo>全部（39）</button><button class="btn" type="button" data-demo>活跃（9）</button></div>
               <div class="table-wrap mem-table">
                 <table class="table">
-                  <thead><tr><th>imp</th><th>清晰度</th><th>内容</th><th>来源</th><th>距归档</th></tr></thead>
+                  <thead><tr><th>imp</th><th>内容</th><th>来源</th><th>距归档</th><th>操作</th></tr></thead>
                   <tbody>
-                    <tr><td><span class="imp imp5">5</span></td><td class="mono">1.00</td><td>示例：架构路线定了，先不扩功能，先把数据层收干净。</td><td class="src-cell">owner</td><td class="days never">永不</td></tr>
-                    <tr><td><span class="imp imp4">4</span></td><td class="mono">1.00</td><td>示例：记忆审阅台的目标是「让人管住模型记住什么」。</td><td class="src-cell">owner</td><td class="days never">永不</td></tr>
-                    <tr><td><span class="imp imp3">3</span></td><td class="mono">0.82</td><td>示例：报告先给结论，再展开证据。</td><td class="src-cell">pending</td><td class="days cool">62 天</td></tr>
-                    <tr><td><span class="imp imp2">2</span></td><td class="mono">0.46</td><td>示例：某次会话里踩过一个路径坑。</td><td class="src-cell">decay</td><td class="days warm">18 天</td></tr>
-                    <tr><td><span class="imp imp1">1</span></td><td class="mono">0.21</td><td>示例：临时记下的一条待确认信息。</td><td class="src-cell">pending</td><td class="days hot">4 天</td></tr>
+                    <tr><td><span class="imp imp5">5</span></td><td>合図：手を三回、間をあけてぎゅっと握る。</td><td class="src-cell">owner</td><td class="days never">永不</td><td class="ops-cell"><button class="btn btn-xs" type="button" data-demo>标过期</button><button class="btn btn-xs" type="button" data-demo>归档</button><button class="btn btn-xs" type="button" data-demo>标错</button><button class="btn btn-xs" type="button" data-demo>退场</button></td></tr>
+                    <tr><td><span class="imp imp4">4</span></td><td>出图参数与实测在 IMAGE-PROMPT-NOTES.md，按当下链路判断。</td><td class="src-cell">owner</td><td class="days never">永不</td><td class="ops-cell"><button class="btn btn-xs" type="button" data-demo>标过期</button><button class="btn btn-xs" type="button" data-demo>归档</button><button class="btn btn-xs" type="button" data-demo>标错</button><button class="btn btn-xs" type="button" data-demo>退场</button></td></tr>
+                    <tr><td><span class="imp imp3">3</span></td><td>QQ 派活的活儿，答完立刻用 qqsend.mjs 推回干活号。</td><td class="src-cell">pending</td><td class="days cool">74 天</td><td class="ops-cell"><button class="btn btn-xs" type="button" data-demo>标过期</button><button class="btn btn-xs" type="button" data-demo>归档</button><button class="btn btn-xs" type="button" data-demo>标错</button><button class="btn btn-xs" type="button" data-demo>退场</button></td></tr>
+                    <tr><td><span class="imp imp2">2</span></td><td>动 sessions 目录清理前先说明删什么、确认有备份。</td><td class="src-cell">owner</td><td class="days warm">21 天</td><td class="ops-cell"><button class="btn btn-xs" type="button" data-demo>标过期</button><button class="btn btn-xs" type="button" data-demo>归档</button><button class="btn btn-xs" type="button" data-demo>标错</button><button class="btn btn-xs" type="button" data-demo>退场</button></td></tr>
                   </tbody>
                 </table>
               </div>
+
               <div class="logbox">
-                <div class="section-title">最近改动（3 条，最新在上）</div>
-                <div class="logrow"><span class="muted">11-09 14:22</span><span class="logimp">3 → 4</span><span>示例：这条被证明是稳定约定，上调。</span></div>
-                <div class="logrow"><span class="muted">11-08 19:40</span><span class="logimp">2 → 3</span><span>示例：复盘时发现它会影响以后的决策。</span></div>
-                <div class="logrow"><span class="muted">11-07 10:05</span><span class="logimp">1 → 2</span><span>示例：又被提到一次，略升。</span></div>
+                <div class="section-title">自检 · decay 层</div>
+                <p class="lead" style="margin:6px 0 8px">自检：检测记忆重复与冲突，避免判据污染。</p>
+                <div class="params" style="display:block;line-height:2">
+                  <div>标过期 —— 内容不再成立，归档；检索命中会提示「已过期，别当依据」</div>
+                  <div>归档 —— 保留但降为低置信，不再进注入口</div>
+                  <div>标错 —— 当时就写错了，检索命中直接说「别当依据」</div>
+                  <div>失效… —— 被别的条目取代，填新条目 id</div>
+                  <div>退场 —— 与主文件重复且不高频使用，离开 decay（留档 dropped.jsonl）</div>
+                  <div>复活 —— 误判，放回活跃重判</div>
+                </div>
+                <p class="lead" style="margin:10px 0 6px">扫三类：对主文件重复、活跃互相撞车、归档缺原因。只出候选，不动文件。</p>
+                <div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:8px">
+                  <div class="muted" style="font-size:11.5px;margin-bottom:6px">① 对主文件 · 相似 92%</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px">
+                    <div style="background:var(--surface-2);border-radius:8px;padding:8px 10px"><b>decay #mmx3dljz34vgb</b><br>「女儿」和「老婆」两个称呼他都留着，不让我二选一。</div>
+                    <div style="background:var(--surface-2);border-radius:8px;padding:8px 10px"><b>facts.md · 关于用户</b><br>女儿 / 老婆两个称呼都留着，别二选一。</div>
+                  </div>
+                  <div style="margin-top:8px;display:flex;gap:6px">
+                    <button class="btn btn-xs" type="button" data-demo>留 A（decay）</button>
+                    <button class="btn btn-xs" type="button" data-demo>留 B（facts）</button>
+                    <button class="btn btn-xs" type="button" data-demo>都留</button>
+                    <button class="btn btn-xs" type="button" data-demo>忽略</button>
+                  </div>
+                </div>
               </div>
+
               <div class="logbox">
-                <div class="section-title">当前参数（只读，改它要改 memctl.mjs）</div>
-                <div class="params">
-                  <span>imp5 / 4：0.02/天 · floor 0.40 · 永不</span>
-                  <span>imp3：0.05/天 · floor 0.15 · 90 天</span>
-                  <span>imp2 / 1：0.10/天 · floor 0 · 30 天</span>
-                  <span>注入：800 字 · 配额 5:50% 4:35% 3:15% · 2/1 档不占</span>
-                  <span>新近性：创建时间，半衰 14 天，最高加成 +60%</span>
+                <div class="section-title">归档 · 30 条（默认折叠，点开再加载）</div>
+                <div class="logrow"><span class="muted">▸ 展开</span><span>30 条全部标了原因（已过期 / 已归位），检索命中会带提示</span></div>
+              </div>
+            </div>
+
+            <div class="mem-view" data-memview="kb">
+              <p class="lead">知识库：ops / role / facts / self / voices / docs 与最近一次备份的差异，也能直接看全文——不用再翻路径。</p>
+              <div style="display:flex;gap:14px;align-items:flex-start">
+                <div style="width:250px;flex:0 0 250px">
+                  <div class="memory-subpanel" style="padding:6px 8px;font-size:11.5px;border:1px solid var(--accent);border-radius:8px;margin-bottom:6px"><b>memory/ops.md</b><br><span class="muted">+109 −32</span></div>
+                  <div class="memory-subpanel" style="padding:6px 8px;font-size:11.5px;margin-bottom:6px"><b>memory/role.md</b><br><span class="muted">+32 −35</span></div>
+                  <div class="memory-subpanel" style="padding:6px 8px;font-size:11.5px;margin-bottom:6px"><b>memory/facts.md</b><br><span class="muted">+1 −0</span></div>
+                  <div class="memory-subpanel" style="padding:6px 8px;font-size:11.5px;margin-bottom:6px"><b>memory/self/self.md</b><br><span class="muted">无改动</span></div>
+                  <div class="memory-subpanel" style="padding:6px 8px;font-size:11.5px"><b>docs/L2D-PIPELINE.md</b><br><span class="muted">无基线</span></div>
+                </div>
+                <div style="flex:1;min-width:0">
+                  <div class="muted" style="font-size:11.5px;margin-bottom:6px">与 2026-12-08 的备份对比 · memory/ops.md · +109 −32</div>
+                  <pre style="margin:0;height:300px;overflow:auto;font-size:11.5px;line-height:1.65;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;white-space:pre-wrap">+ | 协议端 | SnowLuma 2.2.1，实体在 .dsh\dsh-qq-bridge\snowluma1 |
++ | OneBot | 聊天号 HTTP 3000 / WS 3001；干活号 HTTP 3100 / WS 3101 |
+- | bot | qq-bot/bot.mjs，零工具，私聊只认 623871466，群 392295383 需 @ |
++ | bot | 群里没 @ 也会按 groupProactive 接话（chance 0.08） |
+- | 启动 | 启动-无窗口.vbs、start-bot.cmd、start-proactive.cmd |
++ | 启动 | snowluma1\start-hidden.vbs、dsh-qq-bridge\start-supervisor-hidden.vbs |</pre>
                 </div>
               </div>
             </div>
@@ -522,7 +560,7 @@
                 <p class="lead">只读。facts / self / voices 的正文；写入口仍然只走 pending.mjs / memctl.mjs。</p>
                 <div class="section readme" style="margin-top:0">
                   <div class="section-title">长期层怎么运作</div>
-                  <p class="lead tight">不会每轮自动注入。facts 是小文件、整本读，agent 在提方案/反驳前读；facts 不进索引。self / voices 进检索索引，recall 命中或自查时读。正常写法是待审页「收进长期」→ pending.mjs；这里只读，不提供编辑。</p>
+                  <p class="lead tight">不会每轮自动注入。facts 是小文件、整本读，agent 在提方案/反驳前读；2026-12-09 起 facts.md 也进索引，命中时能回原文段。self / voices 进检索索引，recall 命中或自查时读。正常写法是待审页「收进长期」→ pending.mjs；这里只读，不提供编辑。</p>
                 </div>
                 <div class="subtabs" style="margin-top:10px">
                   <button class="subtab active" type="button" data-long="facts">facts</button>
