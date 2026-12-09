@@ -31,6 +31,63 @@ const writeJsonl = (p, rows) => fs.writeFileSync(p, rows.map((r) => JSON.stringi
 
 // ── 内置检查：全部是机械判定，返回值 {pass, detail} ─────────────
 const CHECKS = {
+  // 2026-12-09：ops.md 里写死的绝对路径，逐个 stat。文档腐烂最典型的一种是
+  // 「路径已经没了，但文档还写着」——搬目录、改名、卸载之后它不会自己报警。
+  // 只查绝对路径；语义层面的「这句话还准不准」机器判断不了，靠按节人工核。
+  ops_paths: () => {
+    let text = ''
+    try { text = fs.readFileSync(P.ops, 'utf8') } catch { return { pass: false, detail: '读不到 ops.md', how: '检查 ANIMA_DATA/memory/ops.md' } }
+    const seen = new Set()
+    for (const m of text.matchAll(/[A-Za-z]:\\[^`"\n，。；]+/g)) {
+      let p = m[0].trim().replace(/[.,;）)]+$/, '')
+      if (!p) continue
+      if (/[<>*?]/.test(p)) continue          // 模板占位与通配，不查
+      seen.add(p)
+    }
+    const missing = [...seen].filter((p) => { try { return !fs.existsSync(p) } catch { return true } })
+    return {
+      pass: missing.length === 0,
+      detail: missing.length ? `${missing.length} 个路径不存在：` + missing.slice(0, 3).join(' · ') : `ok（查了 ${seen.size} 个绝对路径）`,
+      how: '改 ops.md 里那几行，或把文件挪回去；确认是模板占位就写成 <占位> 让检查跳过',
+    }
+  },
+
+  // 2026-12-09：role 与 persona 的硬事实必须一致（年龄 / 称呼 / 自称）。
+  // 为什么只查这三项：会变、两边都写死、且已经漂过两次（17→18、无业↔天才少女）。
+  // 其余内容允许措辞不同——role 是展开和补充，不是第二份全文。
+  role_aligned: () => {
+    const ZH = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+    const parseAge = (v) => {
+      if (/^\d+$/.test(v)) return Number(v)
+      if (v.length === 1) return ZH[v] ?? null
+      if (v[0] === '十') return 10 + (ZH[v[1]] ?? 0)          // 十八 / 十七
+      if (v[1] === '十') return (ZH[v[0]] ?? 0) * 10 + (v[2] ? (ZH[v[2]] ?? 0) : 0)   // 二十 / 二十三
+      return null
+    }
+    const ageOf = (text) => {
+      const m = text.match(/(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*岁/)
+      return m ? parseAge(m[1]) : null
+    }
+    let persona = ''
+    let role = ''
+    try { persona = fs.readFileSync(P.persona, 'utf8') } catch { return { pass: false, detail: '读不到 persona.md', how: '检查 ANIMA_IDENTITY / identity/persona.md' } }
+    try { role = fs.readFileSync(P.role, 'utf8') } catch { return { pass: false, detail: '读不到 role.md', how: '检查 memory/role.md 是否存在' } }
+    const diff = []
+    const pa = ageOf(persona)
+    const ra = ageOf(role)
+    if (pa != null && ra != null && pa !== ra) diff.push(`年龄 persona=${pa} role=${ra}`)
+    for (const [label, re] of [['称呼', /父亲大人/], ['自称', /自称[:：]?\s*我/]]) {
+      const inP = re.test(persona)
+      const inR = re.test(role)
+      if (inP !== inR) diff.push(`${label} persona=${inP} role=${inR}`)
+    }
+    return {
+      pass: diff.length === 0,
+      detail: diff.length ? diff.join('；') : 'ok',
+      how: '改 role.md 对齐 persona；只允许措辞不同，这三项必须一致',
+    }
+  },
+
   // 归档层里不许出现重要条目：规则是 imp>=4 永不自动归档
   imp_ge4_archived: () => {
     const rows = readJsonl(P.decay)

@@ -42,11 +42,15 @@ const ROOT = PATHS.DATA
 
 const CLI = path.join(ROOT, 'tools', 'pending.mjs')
 const MEMCTL = path.join(ROOT, 'memctl.mjs')
+const DECAY_AUDIT = path.join(ROOT, 'tools', 'decay-audit.mjs')
 const MEMO_CLI = path.join(ROOT, 'tools', 'memo.mjs')
 const IMPLOG = P.impLog
 const RULES = P.rules
 const PERSONA = P.persona
 const RULES_SECTION = 'anima-rules'
+// 2026-12-09：知识库页要比对的文件清单。加新文件就往这里加一行；
+// docs/*.md 会自动带上，不用登记。
+const KB_FILES = ['memory/ops.md', 'memory/role.md', 'memory/facts.md', 'memory/self/self.md', 'memory/self/voices.md']
 const PERSONA_SECTION = 'anima-persona'
 const RULES_WARN_CHARS = 1200
 const PERSONA_ENABLED = process.env.ANIMA_PERSONA_SECTION === '1'
@@ -343,6 +347,11 @@ async function buildState(ctx) {
           at: rec.at || '',
           imp: rec.imp == null ? 3 : rec.imp,
           suggestedImp: rec.suggestedImp == null ? (rec.imp == null ? 3 : rec.imp) : rec.suggestedImp,
+          // 2026-12-09：以前这里只挑 7 个字段，suggest / suggestWhy / channel 全被筛掉，
+          // 于是卡片上「建议去向」永远空白——前端明明写了渲染，是数据没到。
+          suggest: rec.suggest || null,
+          suggestWhy: rec.suggestWhy || null,
+          channel: rec.channel || null,
         })
       } else if (status === 'accepted' || status === 'rejected') {
         if (status === 'accepted') counts.accepted += 1
@@ -634,6 +643,154 @@ async function handleAction(ctx, payload) {
     const args = ['set', String(num), '--status', status]
     if (payload.note) args.push('--note', String(payload.note))
     return runNode(MEMO_CLI, args)
+  }
+  // 2026-12-09：decay 自检（只读）。口径与写入闸同一把尺子，计算放后端，UI 只负责渲染。
+  // 为什么不在 client 算：client 那套是 bigram + 0.45/0.62，和 dupcheck 的三字组不是一把尺子。
+  if (action === 'decay-audit') {
+    const min = Math.min(0.95, Math.max(0.3, Number(payload.min) || 0.55))
+    const r = await runExe(process.execPath, [DECAY_AUDIT, '--min', String(min), '--json'], { ANIMA_DATA: ROOT })
+    if (!r.ok) return { ok: false, error: String(r.output || '自检脚本没跑通').slice(0, 200) }
+    try {
+      return Object.assign({ ok: true }, JSON.parse(r.output))
+    } catch (e) {
+      return { ok: false, error: '自检输出不是 JSON：' + String(r.output).slice(0, 160) }
+    }
+  }
+  // 2026-12-09：自检的处置键——drop / restore / 标归档原因，理由必填，写入仍走 memctl（留档 + 审计）。
+  if (action === 'decay-act') {
+    const act = String(payload.act || '')
+    const id = String(payload.id || '').trim()
+    const why = String(payload.why || '').trim()
+    if (!id) return { ok: false, error: '缺 id' }
+    if (act === 'drop' || act === 'restore') {
+      if (!why) return { ok: false, error: '必须给理由（会记进 field-log / dropped.jsonl）' }
+      return runNode(MEMCTL, [act, id, '--why', why])
+    }
+    if (act === 'mark-expired' || act === 'mark-moved') {
+      const to = String(payload.to || '').trim()
+      const args = ['mark', id, '--reason', act === 'mark-expired' ? 'expired' : 'moved']
+      if (to) args.push('--to', to)
+      if (why) args.push('--why', why)
+      // 2026-12-09：标 moved 就是「已归位」，按规矩 decay 不留影子 —— 一步退场，
+      // 否则标完还挂在 decay 里（实测残留了 11 条）。
+      if (act === 'mark-moved') args.push('--drop')
+      return runNode(MEMCTL, args)
+    }
+    if (act === 'archive') {
+      if (!why) return { ok: false, error: '必须给理由' }
+      return runNode(MEMCTL, ['archive', id, '--why', why])
+    }
+    if (act === 'flag-wrong') {
+      return runNode(MEMCTL, ['flag', id, '--wrong', '--why', why || '审阅台标记写错'])
+    }
+    if (act === 'flag-superseded') {
+      const by = String(payload.to || '').trim()
+      if (!by) return { ok: false, error: '要给被谁取代（新条目 id）' }
+      return runNode(MEMCTL, ['flag', id, '--superseded-by', by, '--why', why || '审阅台标记失效'])
+    }
+    return { ok: false, error: '只放行 drop / restore / archive / flag-wrong / flag-superseded / mark-*' }
+  }
+  // 2026-12-09：文件 vs 文件的重复，界面只记「留哪一边」。
+  // 为什么不直接改文件：主文件（facts/self/voices/role）是长期层，改它要过审阅，
+  // 这一步只落决定，真正删/合并由我按这份记录做。
+  if (action === 'dup-decide') {
+    const keep = payload.keep === 'b' ? 'b' : 'a'
+    const a = payload.a || {}
+    const b = payload.b || {}
+    if (!a.file || !b.file) return { ok: false, error: '缺两边的文件与行号' }
+    const file = path.join(ROOT, 'memory', 'dup-decisions.jsonl')
+    const rec = { at: new Date().toISOString(), keep, a, b, score: Number(payload.score) || null }
+    try {
+      fs.appendFileSync(file, JSON.stringify(rec) + '\n', 'utf8')
+      return { ok: true, output: `已记：留 ${keep === 'a' ? a.file + ':' + a.line : b.file + ':' + b.line}` }
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) }
+    }
+  }
+  // 2026-12-09：知识库页——拿当前文件跟最近一次备份比对，只回差异行。
+  // 文件清单集中在 KB_FILES，加新文件就往数组里塞一行（docs/*.md 自动带上）。
+  if (action === 'kb-diff') {
+    const backupRoot = path.join(ROOT, 'backup')
+    let base = null
+    try {
+      const days = fs.readdirSync(backupRoot).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort()
+      base = days.length ? days[days.length - 1] : null
+    } catch {}
+    if (!base) {
+      // 没有备份也把文件列出来——这一页同时是「这几个文件的查看器」，不能因为没基线就空着
+      const rels0 = KB_FILES.slice()
+      try {
+        for (const n of fs.readdirSync(path.join(ROOT, 'docs'))) if (n.endsWith('.md')) rels0.push('docs/' + n)
+      } catch {}
+      const only = []
+      for (const rel of rels0) {
+        if (!fs.existsSync(path.join(ROOT, rel))) continue
+        only.push({ path: rel, added: 0, removed: 0, lines: [], inBackup: false })
+      }
+      only.sort((a, b) => a.path.localeCompare(b.path))
+      return { ok: true, base: null, files: only, missing: [] }
+    }
+    const rels = KB_FILES.slice()
+    try {
+      for (const n of fs.readdirSync(path.join(ROOT, 'docs'))) if (n.endsWith('.md')) rels.push('docs/' + n)
+    } catch {}
+    const diffLines = (aText, bText, cap) => {
+      const a = aText.split('\n'), b = bText.split('\n')
+      const n = a.length, m = b.length
+      if (n * m > 4_000_000) {          // 太大的文件不做 LCS，直接报「太大」
+        return { lines: [], added: 0, removed: 0, tooBig: true }
+      }
+      const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+      }
+      const out = []
+      let i = 0, j = 0, added = 0, removed = 0
+      while (i < n && j < m) {
+        if (a[i] === b[j]) { i++; j++; continue }
+        if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: '-', s: a[i] }); removed++; i++ } else { out.push({ t: '+', s: b[j] }); added++; j++ }
+        if (out.length >= cap + 1) break
+      }
+      while (i < n && out.length <= cap) { out.push({ t: '-', s: a[i++] }); removed++ }
+      while (j < m && out.length <= cap) { out.push({ t: '+', s: b[j++] }); added++ }
+      return { lines: out.slice(0, cap), added, removed, truncated: out.length > cap }
+    }
+    const files = []
+    const missing = []
+    for (const rel of rels) {
+      const cur = path.join(ROOT, rel)
+      const old = path.join(backupRoot, base, rel)
+      if (!fs.existsSync(cur)) continue
+      // 文件清单要常驻：没进备份的也列出来（只是没有差异基线），
+      // 这样这一页既能看「变了什么」，也能当这几个文件的随手查看器。
+      if (!fs.existsSync(old)) {
+        missing.push(rel)
+        files.push({ path: rel, added: 0, removed: 0, lines: [], inBackup: false })
+        continue
+      }
+      let aText = ''
+      try { aText = fs.readFileSync(old, 'utf8') } catch {}
+      const bText = fs.readFileSync(cur, 'utf8')
+      const d = diffLines(aText, bText, 400)
+      files.push({ path: rel, inBackup: true, ...d })
+    }
+    files.sort((x, y) => (y.added + y.removed) - (x.added + x.removed) || x.path.localeCompare(y.path))
+    return { ok: true, base, files, missing }
+  }
+
+  // 2026-12-09：知识库页的全文查看。只放行 KB_FILES 与 docs/*.md，别让它变成任意文件读取接口。
+  if (action === 'kb-file') {
+    const rel = String(payload.path || '').replace(/\\/g, '/')
+    const allowed = KB_FILES.indexOf(rel) >= 0 ||
+      (/^docs\/[A-Za-z0-9._-]+\.md$/.test(rel) && !rel.includes('..'))
+    if (!allowed) return { ok: false, error: '不在知识库清单里：' + rel }
+    const abs = path.join(ROOT, rel)
+    try {
+      const text = fs.readFileSync(abs, 'utf8')
+      return { ok: true, path: rel, text: text.length > 400_000 ? text.slice(0, 400_000) + '\n…（超长截断）' : text }
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) }
+    }
   }
   // 手工改 imp 的审计流水（倒序，最新在前）
   if (action === 'imp-log') {

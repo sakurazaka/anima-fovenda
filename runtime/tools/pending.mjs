@@ -18,6 +18,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { P, DATA } from './paths.mjs'
+import { dupCheck } from './dupcheck.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const W = DATA
@@ -146,7 +147,14 @@ function add(text, opt) {
     // 去重：同文同来源
     if (rows.some((r) => r.text === text && r.src === opt.src)) { console.log('· 已存在，跳过'); return }
     const suggest = opt.suggest ? String(opt.suggest).trim() : null
-    if (suggest && !HOMES.has(suggest)) {
+    if (!suggest) {
+      // 2026-12-09：从「软提醒」改成硬要求。没去向的条目收的人只能自己猜，
+      // 而猜错的代价是把结论放进错的层（放 decay 会占注入位，放 ops 会被当运维）。
+      console.error('✗ 必须给 --suggest（建议去向）：' + [...HOMES].join(' / ') + '\n' +
+        '  判据：decay=每场都该在场的结论 · facts=关于他的长期事实 · self=我学到的做法 · voices=他的原话 · rules=每轮硬纪律 · ops=本机运维')
+      process.exit(1)
+    }
+    if (!HOMES.has(suggest)) {
       console.error('--suggest 只能是：' + [...HOMES].join(' / ')); process.exit(1)
     }
     const rec = {
@@ -158,9 +166,11 @@ function add(text, opt) {
     }
     rows.push(rec); write(rows)
     console.log('已入待审：' + rec.id + '（' + type + '，等待收/扔）')
+    // 2026-12-09 写入闸（告警侧）：入队时就报「跟主文件已有内容像」，免得到收的时候才发现是重复。
+    const dup = dupCheck(text)
+    if (dup.verdict !== 'ok') console.log(`  · ⚠ 与 ${dup.file} 相似 ${(dup.score * 100).toFixed(0)}%：${dup.snippet}… —— 收之前先确认不是重复`)
     // 判据放在执行点：写的时候一定看得到，不进每轮注入。
     if (!opt.channel) console.log('  · 没给 --channel：默认按 agent（我推断的）记；他自己说的用 owner，QQ 转进来的用 qq，网页抄的用 web')
-    if (!suggest) console.log('  · 没给 --suggest：建议补一个去向（facts / self / voices / decay / rules / ops），否则收的人得自己猜')
     if (suggest === 'ops' || suggest === 'decay') console.log('  · 提醒：场景限定的内容（画图 / 写日记 / 改提示词这种）不进队列——直接写 docs/ 里那份文档')
     console.log('  · 只记「关于他 / 关系 / 会改变判断的结论」；运维知识写 ops，过程写 CHANGELOG')
   })
@@ -208,6 +218,7 @@ function decide(id, status, reason, imp, by, extra = {}) {
       const args = [MEMCTL, 'add', r.text, '--imp', String(finalImp), '--src', 'pending', '--kind', kindOfType(r.type), '--from-pending',
         ...(extra.tag ? ['--tag', String(extra.tag)] : []),
         ...(extra.pointer ? ['--pointer', String(extra.pointer)] : []),
+        ...(extra.force ? ['--force'] : []),   // 2026-12-09：写入闸拦下重复时，人确认过就透传 --force
       ]
       execFileSync(process.execPath, args, { stdio: 'inherit' })
       r.decidedImp = finalImp
@@ -318,6 +329,13 @@ function routeTo(id, target, section, imp, wording, by, extra = {}) {
   // 队列里的正文是转述，长期层要的是结论。--wording 就是先嚼一遍的机会：
   // 不给就原样写（默认不改写）；给了就写改过的，留档和队列记录也一起换，免得两边说法不一致。
   const text = String(wording || r.text || '').replace(/\r?\n/g, ' ')
+  // 2026-12-09：收进长期层之前再查一次重复。这里只告警不拦——点击是人的决定；
+  //   但「两处存同一份」的代价是以后改一处忘一处，所以至少让人在写之前看见。
+  const dup = dupCheck(text)
+  if (dup.verdict !== 'ok') {
+    console.log(`⚠ 与 ${dup.file} 已有内容相似 ${(dup.score * 100).toFixed(0)}%：${dup.snippet}…`)
+    console.log('  （确认要写就写；重复的话改主文件那句，别两处存）')
+  }
   let line
   if (cfg.kind === 'table') line = '| ' + date + ' | 「' + text + '」 | ' + (r.src || '待审队列') + ' |'
   else if (cfg.kind === 'bullets-dated') {
@@ -333,14 +351,10 @@ function routeTo(id, target, section, imp, wording, by, extra = {}) {
   const bak = backupOf(file)
   try {
     writeAtomic(file, lines.join('\n'))
-    // 2026-11-11：进 decay 的副本带上回指（源文件 + 行号），派生层不再像第二个主文件
-    const ref = path.basename(file) + ':' + (at + 1)
-    execFileSync(process.execPath,
-      [MEMCTL, 'add', text, '--imp', String(finalImp), '--src', 'pending', '--kind', kindOfType(r.type), '--ref', ref, '--from-pending',
-        ...(extra.tag ? ['--tag', String(extra.tag)] : []),
-        ...(extra.pointer ? ['--pointer', String(extra.pointer)] : []),
-      ],
-      { stdio: 'inherit' })
+    // 2026-12-09：**不再往 decay 写副本**（原来这里会 `memctl add --ref` 留一份全文副本当检索入口）。
+    // 现在 facts / self / voices 都进了索引，原文本身就是检索入口；副本只剩坏处——
+    // 同一内容两处存，改一处忘一处就漂移，而「已归位」标只是事后补救。
+    // 行号仍然记进队列（下面 r.ref），需要回跳时看得见。
   } catch (error) {
     fs.copyFileSync(bak, file)
     console.error('写入失败，已回滚到：' + bak)
@@ -387,16 +401,18 @@ function stats() {
 
 const [cmd, ...rest] = process.argv.slice(2)
 const opt = {}
-for (let i = 1; i < rest.length; i += 2) {
+for (let i = 1; i < rest.length; i += 1) {
   const k = String(rest[i]).replace(/^--/, '')
-  if (k) opt[k] = rest[i + 1]
+  if (!k) continue
+  if (k === 'force') { opt.force = true; continue }   // 布尔开关（2026-12-09：跳过写入闸）
+  opt[k] = rest[i + 1]; i += 1
 }
 if (cmd === 'add') add(rest[0], opt)
 else if (cmd === 'list') list(rest.includes('--all'))
 else if (cmd === 'sections') sections(opt.to)
-else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.section, Number(opt.imp), opt.wording, whoami(opt), { tag: opt.tag, pointer: opt.pointer })
-else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt), { tag: opt.tag, pointer: opt.pointer })
+else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.section, Number(opt.imp), opt.wording, whoami(opt), { tag: opt.tag, pointer: opt.pointer, force: opt.force })
+else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt), { tag: opt.tag, pointer: opt.pointer, force: opt.force })
 else if (cmd === 'reject') decide(rest[0], 'rejected', opt.reason, 0, whoami(opt))
 else if (cmd === 'stats') stats()
 else if (cmd === 'suggest') setSuggest(opt.id || rest[0], opt.to, opt.why)
-else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats   （add 支持 --channel owner|agent|qq|web）')
+else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] [--force] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats   （add 支持 --channel owner|agent|qq|web）')

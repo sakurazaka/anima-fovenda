@@ -14,23 +14,82 @@ The plugin is deliberately **read-mostly**: memory files are written through the
 
 **Any session can pick up any earlier topic** — not because it was stuffed into the context, but because it can be looked up: a skeleton per day, an index per word, conclusions in a shared layer. What carries over is **facts and reasons**; the mood of that day is not in there — read the diary for that.
 
-## How it differs from other memory setups
+## Why it is built this way
 
-Every row below comes from one goal: **keeping persona and memory continuous and correct** — not making the model remember more, but keeping *who remembers, what is remembered, and when it is forgotten* open to review and correction.
+One sentence: **the hard problem is not storing memories, it is still trusting them three days later.**
 
-| Dimension | Usually | Here |
+Three realities drive every choice below:
+
+| Reality | What happens if you ignore it | What this does |
 |---|---|---|
-| Writing | auto-extract, auto-distill | **pending buffer**: the model only proposes; nothing reaches the hot layer until a human accepts it |
-| Per-turn cost | auto-retrieve and inject one reference every turn | injects only persona / rules and a skeleton; details are pulled on demand (`recall`, `session-digest`) |
-| Where it lives | vector DB / hosted service / one database | one file per kind: hot layer, long-term facts, verbatim quotes, ops notes, changelog — readable with `cat`, diffable, movable |
-| Retrieval | embeddings (extra service, extra cost) | local SQLite FTS5 + jieba + per-layer weights — offline, 0 tokens |
-| Granularity | branch-level / state-level (merge, freeze) | **entry-level**: reject one, reweight one |
-| Growth | append-only, gets noisy | decay: important entries bottom out but never vanish; low ones age into an archive, and **archiving deletes nothing** |
-| Observability | a state snapshot, if anything | six tabs act as a health dashboard: pending, hot layer, long-term, persona diff, search, memo |
-| Side effects | written quietly in the background | one write path (`memctl`); every importance change logged to `imp-log.jsonl` and auditable |
-| Dependencies | a pile of npm packages | zero npm dependencies; Python is needed only for the search layer |
+| Context is bounded, and more of it costs more | Stuffing memory into context means paying for the same history every day, while crowding out what is being said now | Only persona and rules go in each turn; memories are recalled on demand |
+| Models make things up, fluently | Once a model‑written summary is treated as fact, memory starts growing on itself and drifts | The transcript is evidence; a summary can be an entry point, never the basis |
+| Automatic distillation cannot be audited | Nobody can say who added it, when, or why | Writes go through a pending queue; every step leaves an audit trail |
 
-### Trade-offs, and the levers they leave you
+The costs, stated plainly:
+
+- **A human has to show up.** Nothing reaches the hot layer unreviewed — that is the guarantee and the nuisance.
+- **New conclusions do not enter the hot layer immediately**; they wait for your click to become decay / facts entries. But **the original words are already in `raw` and `recall` finds them right away** (the index back-fills the current day when it is behind) — the difference is only whether it counts as *evidence* or as a *conclusion*.
+- **Retrieval is lexical** (SQLite FTS5 + jieba), not semantic. If your wording drifts far from the original, it will not find it; aliases and pointers are added by hand.
+- **No summaries as evidence**, so long documents must be opened — findable, but you do open them.
+
+What you get back: when something is wrong, you can answer *which entry, who changed it, when, and which step to roll back to*.
+
+## What it does
+
+Each row has two layers: **plain** for someone hearing about this for the first time, **how** for someone evaluating the implementation.
+
+| Capability | Plain | How |
+|---|---|---|
+| **Cross‑session recall over the full transcript** | Open a new window and keep talking about last week's topic — ask "what was that script called" and it goes and finds the original words, rather than relying on the model to "remember" | `raw` is stored whole, day by day, and indexed (one chunk = one passage; a typical setup holds tens of thousands). `recall` returns the passage with its layer and score |
+| **Go back by date** | "What actually happened on Oct 28" — one by one | `recall "2026-10-28"` returns that day's timeline, diary, quotes and conclusions; date‑only queries are ordered ledger → transcript → conclusions |
+| **Read on demand** | Ten thousand memories, same cost per chat | Only persona and rules are injected each turn; everything else is recalled on demand |
+| **Writes need a signature** | It cannot stuff things into its own memory | The agent only proposes; the command that puts an entry into the hot layer requires `--by owner`, the agent writes `--by agent`; `field-log` records who signed, when and why |
+| **Per‑entry review** | Fix one entry without rolling back a whole file | Keep / archive / mark superseded / mark wrong / change importance — every change is logged |
+| **Expired entries say so** | Old conclusions do not pass as current ones | Archived entries carry a reason; `recall` prints "expired — do not rely on this" in the result |
+| **Duplicates are blocked** | The same thing is not stored twice | Incoming text is compared against the main files; ≥75% is rejected (`--force` overrides), 55–75% warns |
+| **Local, zero services** | Works offline, costs no API money | SQLite FTS5 + jieba; no embeddings, no external service; the index is derived and rebuildable |
+| **Plain text** | Greppable, diffable, move the directory and you have a backup | Markdown + JSONL |
+| **Self‑checks** | It reports its own problems instead of hiding them | `check-open` runs 12 invariants (including "does this path in ops still exist" and "do role and persona agree") plus `decay-audit` duplicate / unlabelled candidates |
+
+### Why self-checks exist: documents go stale
+
+`ops.md` and `docs/*.md` are sedimented engineering experience — correct when written, wrong a few weeks later: a script got renamed, a directory moved, a parameter was overridden, a flag is on by default now.
+
+So they are **a reference, not an authority**. The only precedence rule:
+
+> **When a doc conflicts with `raw` or with the current code, the current facts win. A doc is a lead, not a verdict.**
+
+Hence two layers of checking:
+
+- **What a machine can check** runs nightly in `check-open`: does this path still exist (`ops_paths`), do `role` and `persona` agree on hard facts (`role_aligned`), are there duplicates (`decay-audit`), does a pointer target exist.
+- **What a machine cannot check** ("is this sentence still true") is read section by section: open the relevant code or config, and fix the doc when it disagrees.
+
+One discipline matters more than the tooling: **when a doc is stale, do not quietly follow it.** Verify against current facts, fix the doc, and tell the user that the sentence no longer holds — rather than running from the stale instructions and mentioning it afterwards.
+
+## Choices we made
+
+| Choice | Why |
+|---|---|
+| Writes go through a pending queue; a human accepts or drops | Letting the model decide what to remember is letting it issue its own permit |
+| Only persona and rules are injected each turn | Memory volume should not set the per‑turn cost; on‑demand reading is what makes long‑term use affordable |
+| One file per kind (hot / long‑term / quotes / ops / changelog) | Each kind has different write rules; mixing them in one table invites cross‑contamination |
+| Local FTS5 instead of embeddings | One service less, one bill less, one failure mode less — and it works offline |
+| Decay instead of deletion: important entries bottom out, minor ones age into an archive | Physical deletion cuts the thread of context; an archive stays searchable, just labelled low‑confidence |
+| A single write path plus an audit trail | When something goes wrong you must be able to answer who, when and why |
+| Zero npm dependencies | Installs, moves, and still runs years later |
+| Six tabs as a dashboard | A memory system's worst failure mode is being a black box; you cannot fix what you cannot see |
+
+## What it does not do
+
+- **No context compaction, and no summaries as evidence.** Whatever got compacted still sits in `raw`, day by day. A summary can be an entry point, never a conclusion.
+- **No millisecond‑recall benchmark.** Local SQLite, fast enough — what matters is getting the original words back with their layer and score.
+- **No cross‑host abstraction layer.** DSH only. Generic MCP‑host adaptation is out of scope.
+- **No background writes.** There is no auto‑distillation; anything entering the hot layer goes through the pending queue and a human.
+
+## Trade-offs, and the levers they leave you
+
+Everything above comes from one goal: **keeping persona and memory continuous and correct** — not making the model remember more, but keeping *who remembers, what is remembered, and when it is forgotten* open to review and correction.
 
 This is built for **coverage, completeness and continuity — not full automation**. Every unusual choice below serves one thing: **the hot layer and the long-term layer (facts, self, rules) only accept writes a human has looked at**. What is being guarded is not speed; it is that those layers cannot be dirtied by a hallucination or a topic drift inside some context window.
 
@@ -44,6 +103,25 @@ This is built for **coverage, completeness and continuity — not full automatio
 In one line: **coverage, completeness and continuity over full automation** — automation traded for stability, levers kept for correction. This is not "smarter memory" — it is memory you can audit and prune.
 
 **An example**: one day an important entry is archived by mistake. A tier count in the routine check drops while the change log shows nothing — numbers that disagree are the lead. Follow the id, see the whole trail, restore from backup, add an assertion so it cannot recur. Black boxes fail too; they just do not tell you, and they do not hand you an id.
+
+### How to organise it: three layers (a recommended practice, not a built‑in feature)
+
+This does **not** isolate projects for you. It provides an index and a recall layer; how you split files is your call. Split it clearly and multiple projects / sessions will not contaminate each other.
+
+| Layer | File | What goes in it |
+|---|---|---|
+| **Global operations** | `memory/ops.md` | Facts that only hold on this machine: paths, ports, accounts, permissions, pitfalls, how to run the scripts. Shared across projects |
+| **Project knowledge** | `docs/<project>.md`, `memory/handoff/<project>.md` | That project's design, parameters, flow, next steps. One file per project |
+| **Cross‑project conclusions** | `memory/decay.jsonl` | Conclusions and preferences that change future behaviour (persona, how you work together, hard rules) |
+
+Why this split:
+
+- **All three layers are indexed** (`ops` / `docs` / `handoff`), so one `recall` searches everything and each result carries its `path` — you can see which project it came from.
+- **Adding a project means adding a file** — no schema change, no new database, no restructuring.
+- **Sessions do not share context; they share these files.** "Multi‑session collaboration" here is not two windows seeing each other — it is both reading the same searchable knowledge base. A new window picks up an old project through `ops` and `docs`, not by stuffing history into the context.
+- **The knowledge‑base tab** (third tab on the memory page) makes changes to these files visible: a line‑by‑line comparison against the most recent backup, differences only, with a full‑text toggle. It is **not an audit log** — `field-log` only records field changes on decay entries, while changes to `ops` / `docs` exist only as this diff and the backup itself. Change a file twice in one day and you see the net difference.
+
+This is often misread as "no multi‑project support". More accurately: **the plugin gives you indexing and recall; the project boundary lives in the files.** If you want hard isolation, point different projects at different `ANIMA_DATA` roots — at the cost of not sharing memories.
 
 ### One piece of usage advice (not a feature of this plugin)
 
@@ -91,7 +169,9 @@ copy runtime\memctl.mjs D:\anima-data\
 
 `init.mjs` creates `memory/`, `identity/`, `MEMO.md` and `CHANGELOG.md`, and never overwrites an existing file.
 
-It seeds two kinds of files: **structured templates** (`facts.md`, `self/self.md`, `self/voices.md`, `ops.md`, `MEMO.md`, the four `.jsonl` files) and **empty ones** (`identity/persona.md`, `identity/rules.md` — write your own). The package deliberately ships none of them; `init.mjs` is the single source of truth.
+It seeds two kinds of files: **structured templates** (`facts.md`, `self/self.md`, `self/voices.md`, `ops.md`, `role.md`, `MEMO.md`, the four `.jsonl` files) and **empty ones** (`identity/persona.md`, `identity/rules.md` — write your own). The package deliberately ships none of them; `init.mjs` is the single source of truth.
+
+> `role.md` is an **optional character sheet**: details that persona.md does not carry (looks, schedule, habits, boundaries). It is **never injected into the system prompt**, but it **is indexed by default** — `mem-index.py` lists it in `DOCS`, so `recall` can surface it when a question matches. It is a setting you can look up on demand, not a dead file. Delete it and nothing breaks.
 
 ### Persona injection (optional)
 
@@ -166,10 +246,22 @@ curl "http://127.0.0.1:<port>/anima-fovenda/api?action=state"
 
 - Sidebar shows **Anima Fovenda**; click it.
 - **Pending** shows `暂无` unless the queue already has entries.
-- **Rules** is empty until you put text in `identity/rules.md`; an empty file means no injected rules.
+- **Rules** ships with **six basic rules** (say you don't know instead of guessing / ask before changing config / recall the project's ops file before working on that project / ops is a reference, not an authority — current facts win / recall once per task, say so when you find nothing / project experience stays in that project unless the user says otherwise). They really are injected every turn — delete anything you disagree with, since you pay for it each turn.
 - **Persona** may be empty until you put a persona in `identity/persona.md` and create a snapshot.
 - **Memory / Memo** may be empty on a fresh data root; that is normal.
 - There are **no scheduled tasks or automatic backups** after install. That is expected.
+
+### 6. Decide your backup policy (do this first)
+
+The plugin does not back anything up for you and asks for no system permissions. **Pick one now** and write it down:
+
+| Option | How | Fits |
+|---|---|---|
+| A. No backup | Accept that a lost data root is lost | Experiments |
+| B. Manual | Run `robocopy` / `rsync` when you remember (see Maintenance → Backups) | Light use |
+| C. Hook it into a scheduled task you already have | Same run as your read/write task; report file count and total size afterwards | Long-term use (recommended) |
+
+If you pick C, two habits matter: **report numbers** (file count and size; a >5% drop versus last time deserves a look), and **treat the backup as sensitive data** — `raw` is an unredacted transcript.
 
 ### Troubleshooting
 

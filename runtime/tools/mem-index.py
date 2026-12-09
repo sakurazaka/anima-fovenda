@@ -21,8 +21,11 @@
     docs / TOOL-RULES / AGENT-nightly → 按 `##` 小节
     sessions       → 按回合（见 session_turns）
     self/voices    → 按 `##` 小节（2026-11-07 补：这两份之前根本没进索引，等于搜不到）
+    facts          → 按 `##` 小节（2026-12-09 补：原来不索引，靠 pending accept 在 decay 留一份副本当检索入口，
+                     结果同一内容两处存、会漂移。现在 facts 直接进索引，副本那条路断掉）
 
-不索引：facts.md / role.md / handoff.md（<5K，整本读更划算）
+不索引：handoff.md（<5K，整本读更划算；role.md 2026-12-09 起进索引——它被定位成「必要时才读的细节补充」，
+        不索引就等于「必要时」永远不发生）
 """
 import os, re, sys, json, glob, sqlite3, argparse, datetime, shutil, subprocess, gzip
 
@@ -91,7 +94,13 @@ DOCS = [
     # 2026-11-07：self / voices 之前完全不在索引里 —— 教训和原话都搜不到
     (os.path.join(W, "memory", "self", "self.md"),   r"^##+ ",              "self"),
     (os.path.join(W, "memory", "self", "voices.md"), r"^##+ ",              "voices"),
+    # 2026-12-09：facts 进来。原来靠 pending accept 在 decay 留一份副本当检索入口，
+    #   同一内容两处存、会漂移；现在原文直接可检索，副本那条路断掉。
+    (os.path.join(W, "memory", "facts.md"),          r"^##+ ",              "facts"),
     (os.path.join(W, "AGENT-nightly.md"),            r"^##+ ",              "flow"),
+    # 2026-12-09：role 进来。它被定位成「必要时才读的细节补充」，不索引 = 必要时永远不发生。
+    # 手改频率低不成问题：索引每晚 22:00 全量重建，最多滞后到当晚。
+    (os.path.join(W, "memory", "role.md"),           r"^##+ ",              "role"),
     (os.path.join(W, "docs", "MEMORY-PLAN.md"),      r"^##+ ",              "docs"),
 ]
 
@@ -318,6 +327,11 @@ def decay_chunks():
         try:
             r = json.loads(line)
         except Exception:
+            continue
+        # 2026-12-09：decay 行也认 noIndex —— 用于「已归位到长期文件的副本」。
+        # 那些条目内容已经在 facts / self / ops 里，原文自己会进索引；副本再进一次
+        # 就会抢位置（BM25 偏爱短文档，副本常常排在原文前面）。行留在文件里，可 get 到，但不进检索。
+        if r.get("noIndex"):
             continue
         text = f"[imp{r.get('imp')}] {r.get('at','')[:10]} {r.get('text','')}"
         rows.append(("decay", "decay", "memory/decay.jsonl", r.get("at", "")[:10], text, "", "memory"))
@@ -698,7 +712,7 @@ def recall(q, k=5):
         # 只给日期、没别的词时多取一大把：同一天里 decay 常有几十条短句，按 k 截断
         # 会先被它们占满，日记/原话整段挤不进来（实测 10-28 那天 diary 17 块，
         # 前 60 名里只进了 2 块）。
-        pool = 200 if (dates and not clean) else k
+        pool = 200 if (dates and not clean) else max(k * 3, 12)
         rows = con.execute(sql, (match, pool)).fetchall()
         # 2026-12-05：日期圈得太死（那天没聊这个词）就先空着，退到宽松口径再来一次，
         # 别让加日期反而把结果清零。
@@ -714,6 +728,13 @@ def recall(q, k=5):
     if dates and not clean and len(rows) > k:
         # 「某天」问的是那天整体，不是那天里最像某句的 5 条：每层最多 3 条再排，
         # 让日记、原话、当时的结论都有位置（不做规范层保底，只限流的偏科）。
+        # 2026-12-09：**日期查询按层优先级排**——台账 → 原话 → 结论 → 其他。
+        # 起因：复活回 decay 的一批短条目以日期开头，前 30 名占 22 个，把日记块挤出前 12。
+        # 按日期问的是「那天发生了什么」，台账的权威性高于结论；层内仍按 bm25。
+        DATE_RANK = {'diary': 0, 'daily': 0, 'timeline': 0,
+                     'raw': 1, 'session': 1,
+                     'decay': 2}
+        rows = sorted(rows, key=lambda r: (DATE_RANK.get(r[2], 3), r[8]))
         seen_layer, kept = {}, []
         for r in rows:
             lay = r[2]
@@ -724,12 +745,95 @@ def recall(q, k=5):
             if len(kept) >= k:
                 break
         rows = kept
+    # 2026-12-08：折叠——结论层在场时，原话层（raw）最多留 2 条。
+    # 理由：搜常见词（「交互」「索引」这类）时，当天自己的对话命中率高，会把历史结论顶下去；
+    #   实测搜「交互」5 条里 3 条是两小时前的 raw。这里不删、不改权重——换个查询照样搜得到。
+    RAW_FOLD = 2
+    CONCLUSION_LAYERS = {'rules', 'self', 'voices', 'facts', 'decay', 'docs',
+                         'memo', 'ops', 'ops-log', 'changelog', 'handoff', 'timeline'}
+    if any(r[2] in CONCLUSION_LAYERS for r in rows):
+        folded, n_raw = [], 0
+        for r in rows:
+            if r[2] == 'raw':
+                n_raw += 1
+                if n_raw > RAW_FOLD:
+                    continue
+            folded.append(r)
+        rows = folded
     # score 是加权后的有效分（跟排序一致）；score_raw 是原始 bm25，用来判断"到底像不像"
     # id 是 2026-11-29 加的：把结果和库里的行对得上，测试才能验「正文真的含查询词」。
     out = [{"id": r[0], "src": r[1], "layer": r[2], "path": r[3], "head": r[4],
             "channel": r[6] or r[2],
             "score": round(r[8], 2), "score_raw": round(r[7], 2),
             "snippet": r[5].replace("\n", " ")[:180]} for r in rows]
+    # 2026-12-09：给归档条目挂「为什么不可信」。字段 archivedReason 已在 decay.jsonl 里，
+    # 但索引块只存正文，所以这里现读一遍 decay.jsonl 建表（66 行，毫秒级），按正文对回 id。
+    # 为什么不在入库时写：模型每改一次标记就得重建一次索引，代价比每次现读大。
+    try:
+        arch = {}
+        arch_list = []   # 给 raw 侧的联动提示用：(正文 gram, id, reason, movedTo)
+        def _tri(s, n=3):
+            t = re.sub(r"[^\w\u4e00-\u9fff]+", "", s or "")
+            return {t[i:i + n] for i in range(len(t) - n + 1)} if len(t) >= n else set()
+        for line in open(os.path.join(W, "memory", "decay.jsonl"), encoding="utf-8"):
+            if not line.strip():
+                continue
+            e = json.loads(line)
+            arch[re.sub(r"\s+", " ", e.get("text", "")).strip()] = e
+            if (e.get("state") or "active") == "archived":
+                # 正文里的【已过期】前缀是历史标记，比 @ 时要去掉，否则它会稀释重合度
+                _body = re.sub(r"【[^】]{0,26}】", "", e.get("text", ""))
+                arch_list.append((_tri(_body), e.get("id"), e.get("archivedReason"), e.get("movedTo")))
+        for x in out:
+            if x.get("layer") != "decay":
+                continue
+            body = x.get("snippet", "")
+            # 块正文的格式是 "[impN] 日期 正文"，按空格切两刀拿正文（正则的贪婪/懒惰在这会切错）
+            parts = body.split(" ", 2)
+            key = re.sub(r"\s+", " ", parts[2] if len(parts) > 2 else body).strip()
+            e = arch.get(key)
+            if not e:
+                continue
+            # 顺序：写错 > 被取代 > 归档原因。前两个是「四动作」里的标记，比归档原因更硬。
+            if e.get("flag") == "wrong":
+                x["note"] = "当时就写错了，别当依据"
+                continue
+            if e.get("supersededBy"):
+                x["note"] = "已被 #" + str(e["supersededBy"]) + " 取代，以新的为准"
+                continue
+            reason = e.get("archivedReason")
+            if reason == "expired":
+                x["note"] = "已过期（内容不再成立，别当依据）—— 归档于 " + str(e.get("archivedAt", ""))[:10]
+            elif reason == "moved":
+                x["note"] = "已归位到 " + str(e.get("movedTo") or "主文件") + "，以那边为准"
+            elif (e.get("state") or "active") == "archived":
+                x["note"] = "归档条目，置信度低（未标原因）"
+        # 2026-12-09：raw 侧联动提示（方案 B）。命中一条原话时，若它的正文与某条已归档记忆
+        # 高度重合，就在这条上挂「相关记忆 #id 已归档」——警告跟着原话走，不改排序。
+        # 误报是接受的代价：提示写的是「相关记忆」，人可以按 id 去翻，不会被代替判断。
+        RAW_LINK = 0.5
+        for x in out:
+            if x.get("layer") != "raw" or x.get("note"):
+                continue
+            g = _tri(x.get("snippet", ""))
+            if not g:
+                continue
+            best_s, best_e = 0.0, None
+            for eg, eid, reason, moved in arch_list:
+                if not eg:
+                    continue
+                inter = len(g & eg)
+                if not inter:
+                    continue
+                s = inter / len(eg)     # 归档条目有多少落进了这条原话
+                if s > best_s:
+                    best_s, best_e = s, (eid, reason, moved)
+            if best_s >= RAW_LINK and best_e:
+                eid, reason, moved = best_e
+                what = "已过期" if reason == "expired" else ("已归位到 " + str(moved or "主文件"))
+                x["note"] = "相关记忆 #" + str(eid) + " " + what + "，这条原话可能同样不作数（memctl get " + str(eid) + "）"
+    except Exception as e:  # 索引能查、只是挂不上提示，不该把整次 recall 打挂
+        print("归档提示生成失败：" + str(e), file=sys.stderr)
     # 索引比 raw 旧时，补扫最近 raw；只在这种“刚说完”的窗口里生效。
     # 2026-12-05：问的是别的日子就别补扫了——补扫给的是今天的原话，
     # 而今天的原话里只要提过那串数字（比如现在正在聊 10-28），就会被算成「命中」。
@@ -746,6 +850,19 @@ def recall(q, k=5):
             # 2026-11-29：词面完全没交集（「今天聊了什么」这类），关键词兜底永远命中不了。
             # 这时按时间给今天最后几条，并标 note —— 宁可给几条带标注的原文，也别返回空。
             out = raw_today_tail(min(3, k))
+    # 2026-12-08：折叠收口。上面那两处会再补 raw 进来（补扫最多 2 条），
+    #   所以「结论层在场时 raw ≤ 2」必须在组装完之后再判一次，不然 2+2=4 还是半屏。
+    if any(x.get("layer") in CONCLUSION_LAYERS for x in out):
+        kept, n_raw = [], 0
+        for x in out:
+            if x.get("layer") == "raw":
+                n_raw += 1
+                if n_raw > RAW_FOLD:
+                    continue
+            kept.append(x)
+        out = kept
+    # 2026-12-09：上面为了「折叠能不能看见结论层」把取样放宽到 3k，这里收回 k
+    out = out[:k]
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 

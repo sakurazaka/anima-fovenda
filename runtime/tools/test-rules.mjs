@@ -89,15 +89,15 @@ const run = (args) => {
   }
 }
 
-const noSrc = run(['add', '没有来源的条目'])
+const noSrc = run(['add', '没有来源的条目', '--suggest', 'facts'])
 ok(noSrc.code !== 0, '没给 --src 的条目被拒', 'code=' + noSrc.code)
 
-const badType = run(['add', '类型不对的条目', '--type', '随便', '--src', '测试'])
+const badType = run(['add', '类型不对的条目', '--type', '随便', '--src', '测试', '--suggest', 'facts'])
 ok(badType.code !== 0, '非法 --type 被拒', 'code=' + badType.code)
 
 // 文本带时间戳：同一条测试不能因为上次留下的 rejected 记录被去重跳过
 const stamp = new Date().toISOString()
-const good = run(['add', '【测试】待审队列自检条目 ' + stamp, '--type', '事实', '--src', 'test-rules.mjs 自动写入'])
+const good = run(['add', '【测试】待审队列自检条目 ' + stamp, '--type', '事实', '--src', 'test-rules.mjs 自动写入', '--suggest', 'facts'])
 ok(good.code === 0 && /已入待审/.test(good.out), '合法条目进队列', good.out.trim())
 
 const id = (good.out.match(/p[a-z0-9]+/) || [])[0]
@@ -143,8 +143,11 @@ ok(dated.code === 0 && /像流水/.test(dated.out), '日期开头只告警、不
 // 需要 memctl 与 paths 也在测试根里，pending accept 会在 DATA 下找它们。
 fs.mkdirSync(path.join(TEST_DATA, 'tools'), { recursive: true })
 fs.copyFileSync(path.join(here, 'paths.mjs'), path.join(TEST_DATA, 'tools', 'paths.mjs'))
+// 2026-12-09：memctl 现在 import ./tools/dupcheck.mjs（写入闸），测试根也得带上它，
+// 否则临时副本里 import 解析不到，accept 直接崩。
+fs.copyFileSync(path.join(here, 'dupcheck.mjs'), path.join(TEST_DATA, 'tools', 'dupcheck.mjs'))
 fs.copyFileSync(path.join(here, '..', 'memctl.mjs'), path.join(TEST_DATA, 'memctl.mjs'))
-const queued = run(['add', '【测试】带指针字段那条 ' + stamp, '--type', '事实', '--src', 'test-rules.mjs'])
+const queued = run(['add', '【测试】带指针字段那条 ' + stamp, '--type', '事实', '--src', 'test-rules.mjs', '--suggest', 'decay'])
 const qid = (queued.out.match(/p[a-z0-9]+/) || [])[0]
 const acc = qid ? run(['accept', qid, '--by', 'owner', '--imp', '4', '--tag', 'draw', '--pointer', 'draw']) : { code: 1, out: '' }
 ok(acc.code === 0, '待审收下能带 --tag / --pointer', String(acc.out).trim().slice(0, 80))
@@ -185,6 +188,41 @@ ok(heatText.includes('【E】'), 'pin 始终在场（decision 也进）')
 runMem(['set', 't1', '--inject'])
 const fieldLog = fs.readFileSync(path.join(TEST_DATA, 'memory', 'field-log.jsonl'), 'utf8')
 ok(fieldLog.includes('"inject"') && fieldLog.includes('t1'), 'set --inject 写了 field-log')
+
+// ── 四·五、显示层不许给半句（2026-12-08）────────────────────
+// 背景：钩子（short）原来被 inject / heat 直接渲染，而它「截到第一个标点」，
+//   于是「他难受的时候先陪着，」这种半句被当成完整指令读。现在两个出口只出整句：
+//   装不下就整条不列、末尾给 id。这个测试盯的就是「不许再出现半句」。
+const HALF_TAIL = /[，、；：,]$/
+const halfLine = (line) => {
+  const body = line.replace(/^-\s*/, '').trim()
+  return HALF_TAIL.test(body) || body.startsWith('（')
+}
+{
+  const longText = '【长条】他难受的时候先陪着，别先列方案。2026-11-13 他说「事務的だな」——那时他要的是被接住，不是职业建议'
+  const halfShort = '他难受的时候先陪着，'
+  fs.writeFileSync(path.join(TEST_DATA, 'memory', 'decay.jsonl'),
+    [
+      { id: 'h1', at: nowIso, text: longText, short: halfShort, imp: 4, kind: 'preference', clarity: 1, lastUsed: nowIso, state: 'active', pin: true },
+      { id: 'h2', at: nowIso, text: '【短条】一条完整的话。', short: '【短条】一条完整的话。', imp: 3, kind: 'preference', clarity: 1, lastUsed: nowIso, state: 'active' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+
+  const inj = runMem(['inject'])
+  const injLines = String(inj.out || '').split('\n').filter((l) => l.startsWith('- '))
+  ok(injLines.length > 0, 'inject 有内容', String(inj.out || '').slice(0, 80))
+  ok(!injLines.some(halfLine), 'inject 里没有半句（不以，、；：结尾、不以（开头）', injLines.filter(halfLine).slice(0, 2))
+  ok(injLines.some((l) => l.includes('别先列方案')), 'inject 出的是整条正文，不是 short 钩子', injLines.slice(0, 2))
+
+  const hf = path.join(TEST_DATA, 'heat-half.md')
+  runMem(['heat', '--out', hf])
+  const heatLines = fs.readFileSync(hf, 'utf8').split('\n').filter((l) => l.startsWith('- '))
+  ok(!heatLines.some(halfLine), 'heat 里没有半句', heatLines.filter(halfLine).slice(0, 2))
+  ok(heatLines.some((l) => l.includes('别先列方案')), 'heat 出的是整条正文', heatLines.slice(0, 2))
+
+  // 锚点必须能落地：get <id> 打得开那条
+  const g = runMem(['get', 'h1'])
+  ok(g.code === 0 && String(g.out).includes('别先列方案'), 'memctl get <id> 能按 id 取全文', String(g.out || '').slice(0, 80))
+}
 
 // ── 五、指针漂移（2026-11-29）────────────────────
 // 指针指到不存在的文件，等于没有指针。check-open 要能抓。

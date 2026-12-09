@@ -70,7 +70,7 @@ def query_terms(q):
 
     terms = []
     for tok in q.split():
-        if len(tok) >= 4 and is_cjk(tok):
+        if len(tok) >= 3 and is_cjk(tok):
             parts = [tok]
             try:
                 import jieba
@@ -118,8 +118,10 @@ def main():
     rows = recall('必带段', 20)
     docs_hit = [r for r in rows if r.get('layer') == 'docs']
     ok(bool(docs_hit), '「必带段」docs 层能被搜到（前 20）', [r.get('layer') for r in rows][:8])
-    # 用整条正文判，不看 snippet（snippet 只截前 180 字，词可能在后半段）
-    bad_docs = [r for r in docs_hit if not any(t in (body_of(r.get('id')) or '') for t in ['必带段'])]
+    # 2026-12-09：索引是词级 OR（「必带段」→「必带」+「段」），单查「段」会命中所有带「字段」的块。
+    # 所以这里按「命中词」判，而不是整词：每个 docs 命中至少含一个词级 term。
+    # 仍能抓住真正的 rowid 错位（错块两个 term 都没有）。
+    bad_docs = [r for r in docs_hit if not any(t in (body_of(r.get('id')) or '') for t in ['必带', '段'])]
     ok(bool(docs_hit) and not bad_docs,
        '「必带段」docs 命中里正文真的含该词（错位检测）',
        [(r.get('head') or '')[:16] for r in bad_docs][:3])
@@ -147,6 +149,15 @@ def main():
        '不带年份的「10月28日」也能补上年份对上', '')
     ok(bool(recall('2026-10-28 量子纠缠', 5)),
        '日期圈空了会退宽松口径，不会直接把结果清零', '')
+
+    # 2026-12-08：折叠——结论层在场时，原话层（raw）最多 2 条。
+    # 起因：搜「交互」这类常见词，当天自己的对话命中率高，把历史结论顶下去。
+    rows = recall('交互', 8)
+    raw_n = sum(1 for r in rows if r.get('layer') == 'raw')
+    has_concl = any(r.get('layer') in ('rules', 'self', 'voices', 'facts', 'decay', 'docs',
+                                      'memo', 'ops', 'ops-log', 'changelog', 'handoff', 'timeline')
+                    for r in rows)
+    ok(has_concl and raw_n <= 2, '有结论层命中时 raw ≤ 2（折叠生效）', f'raw={raw_n} has_concl={has_concl}')
 
     raw_dir = os.path.join(DATA, 'memory', 'raw')
     day_file = os.path.join(raw_dir, '2026-11-28.jsonl')

@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
         lead: '共 {n} 条，其中活跃 {active} 条、归档 {archived} 条；imp ≥ 4 的 {strong} 条永不自动归档，被读到会续命，久不读会掉清晰度。',
         lead2: '「距归档」列按 memctl 的规则算：clarity 掉到门槛、且满足年龄条件，才移出活跃层（仍在 decay 档，不再注入）。门槛是 max(0.1, 该档下限)：imp≤2 是 0.1（30 天）、imp3 是 0.15（90 天）、imp≥4 永不。现在会归档的是 {expiring} 条。',
         lead3: '左边那个数字可以改：imp 是我给的估计，估错了你直接调。改它有两个后果 —— 寿命（掉多快、会不会归档）和注入优先级（会挤占注入预算；本机是每天一次的自动化任务按 800 字注入，其他部署按自己的注入配置）。每次改动都记在 imp-log.jsonl。',
-        lead4: '内容列显示的是钩子（注入时真正吃到的那 20 来字），点一下展开全文；右上角小字是钩子字数。徽标：流水=event（不该待在衰减层的那类）、pin=每晚原样在场、#tag=指针化分组、折叠/指针=被一条指针条目代表。',
+        lead4: '内容列直接显示全文（2026-12-09 起不再折叠成钩子）。徽标：流水=event（不该待在衰减层的那类）、pin=每晚原样在场、#tag=指针化分组、折叠/指针=被一条指针条目代表。',
         loading: '读衰减层…',
         longLead: '只读。facts / self / voices 的正文；写入口仍然只走 pending.mjs / memctl.mjs。',
         longHow: '不会每轮自动注入。facts 是小文件、整本读，agent 在提方案/反驳前读；facts 不进索引。self / voices 进检索索引，recall 命中或自查时读。正常写法是待审页「收进长期」→ pending.mjs；这里只读，不提供编辑。',
@@ -340,6 +340,7 @@ window.__ModuleLoader__.load({
       // 2026-11-29：等宽字体做中文徽标会难看（字宽不匀、字形发飘），换成系统中文栈；
       // 并且按 kind 分色——以前七种 kind 全是同一块灰，等于没有区分。
       '.sc-kind{display:inline-block;font:500 11px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.01em;padding:2px 7px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,#64748b 13%,transparent);color:#48566b}',
+      '.sc-arch{background:color-mix(in srgb,#b45309 14%,transparent);color:#92400e}',
       '.sc-k-decision{background:color-mix(in srgb,#2563eb 14%,transparent);color:#1d4ed8}',
       '.sc-k-promise{background:color-mix(in srgb,#7c3aed 14%,transparent);color:#6d28d9}',
       '.sc-k-preference{background:color-mix(in srgb,#0f9d8a 15%,transparent);color:#0b7f70}',
@@ -353,10 +354,6 @@ window.__ModuleLoader__.load({
       '.sc-sugg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}',
       '.sc-sugg-why{font-size:11.5px;color:var(--dsw-alias-label-secondary)}',
       '.sc-tx-cell{white-space:pre-wrap;word-break:break-word}',
-      '.sc-tx-open{cursor:pointer}',
-      '.sc-tx-open:hover{color:var(--dsw-alias-brand-primary)}',
-      '.sc-tx-more{font-size:11px;color:var(--dsw-alias-label-secondary);margin-left:2px}',
-      '.sc-hooklen{font-size:10.5px;color:var(--dsw-alias-label-secondary);margin-top:2px}',
       '.sc-hot{color:var(--dsw-alias-state-warn-primary, #b58900);font-weight:600}',
       '.sc-note{margin-top:12px;font:11.5px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}',
       '.sc-note-bad{color:var(--dsw-alias-state-error-primary)}',
@@ -377,7 +374,12 @@ window.__ModuleLoader__.load({
       '.sc-fill-1{background:var(--dsw-alias-state-error-primary,#dc2626)}',
       '.sc-dist-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--dsw-alias-label-secondary)}',
       '.sc-dist-dot{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px;vertical-align:middle}',
-      '.sc-memory-panel>.sc-tabs{margin-bottom:10px}',
+      // 2026-12-09：分段控件样式。原来 tab 是透明背景、无边框，看着像普通文字，
+      // 没人会想到能点。底色不能用 bg-layer-2（这套主题里它是白的，等于没底）——
+      // 用 label-primary 的 7% 混色当灰槽，选中项用 accent 混色做蓝药丸。
+      '.sc-memory-panel>.sc-tabs{display:inline-flex;margin-bottom:10px;padding:3px;gap:2px;border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 7%,transparent)}',
+      '.sc-memory-panel>.sc-tabs .sc-tab{border-radius:8px;padding:5px 12px;border:0}',
+      '.sc-memory-panel>.sc-tabs .sc-tab-on{background:color-mix(in srgb,var(--sc-accent) 16%,transparent);color:var(--sc-accent);font-weight:600}',
       '.sc-memory-subpanel{margin-top:6px;border-radius:10px;background:color-mix(in srgb,var(--sc-accent) 3%,transparent);padding:8px 10px}',
       '.sc-vh{padding:14px 16px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
       '.sc-vh-row{display:flex;align-items:center;justify-content:space-between;gap:8px}',
@@ -917,6 +919,31 @@ window.__ModuleLoader__.load({
 
     function AuditPanel() {
       const [run, setRun] = useState({ busy: false, pairs: null, items: 0, err: null })
+      const [decided, setDecided] = useState({})
+      const [decideNote, setDecideNote] = useState(null)
+
+      // 记「留哪一边」。写入只落决定（memory/dup-decisions.jsonl），真正删/合并由我按记录做——
+      // 主文件是长期层，不该由一次点击直接改。
+      const decide = function (p, keep) {
+        apiPost({
+          action: 'dup-decide',
+          keep: keep,
+          score: p.s,
+          a: { file: p.a.file, line: p.a.line, text: p.a.text },
+          b: { file: p.b.file, line: p.b.line, text: p.b.text },
+        }).then(function (res) {
+          const ok = !!(res && res.ok)
+          setDecideNote({ ok: ok, text: String((res && (res.output || res.error)) || '没返回') })
+          if (ok) {
+            setDecided(function (m) {
+              const n = Object.assign({}, m)
+              n[p.a.file + ':' + p.a.line + '|' + p.b.file + ':' + p.b.line] = keep === 'a'
+                ? p.a.file + ':' + p.a.line : p.b.file + ':' + p.b.line
+              return n
+            })
+          }
+        }, function (e) { setDecideNote({ ok: false, text: String((e && e.message) || e) }) })
+      }
 
       const start = function () {
         setRun({ busy: true, pairs: null, items: 0, err: null })
@@ -954,15 +981,20 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'sc-audit' },
           h('p', { className: 'sc-lead', style: { margin: '0 0 10px' } },
-            '把 facts / self / voices / persona / rules 切成条目两两比对：' +
-            '跨文件 ≥ ' + AUDIT_THRESHOLD + ' 就报（一条事实只该有一个主文件）；' +
-            '同文件 ≥ ' + AUDIT_SAME_THRESHOLD + ' 才报（同一件事在两个小节各写一遍）。'),
+            '自检：检测记忆重复与冲突，避免判据污染。'),
+          h('div', { className: 'sc-cost', style: { margin: '0 0 10px', lineHeight: 1.9 } },
+            h('div', null, '留 A / 留 B —— 保留这一侧，另一侧由 agent 按记录合并删除'),
+            h('div', null, '都留 —— 两边说的不是同一件事，只是词面像'),
+            h('div', null, '忽略 —— 误判，不再报')),
+          h('p', { className: 'sc-cost', style: { margin: '0 0 10px' } },
+            '跨文件 ≥ ' + AUDIT_THRESHOLD + '、同文件 ≥ ' + AUDIT_SAME_THRESHOLD + ' 才报；只出候选，不动文件。'),
           h('div', { className: 'sc-persona-bar', style: { margin: '0 0 10px' } },
             h('button', { className: 'sc-btn sc-btn-p', onClick: start, disabled: run.busy },
               run.busy ? '跑着…' : '跑一遍'),
             h('span', { className: 'sc-cost' },
               pairs ? run.items + ' 条 · 跨文件 ' + crossCount + ' · 同文件 ' + sameCount : '没跑过')),
           run.err ? h('div', { className: 'sc-note sc-note-bad' }, run.err) : null,
+          decideNote ? h('div', { className: decideNote.ok ? 'sc-note' : 'sc-note sc-note-bad' }, decideNote.text) : null,
           pairs && !pairs.length ? h('div', { className: 'sc-empty', style: { padding: '12px 0' } }, '没找到重复。') : null,
           (pairs || []).map(function (p, i) {
             return h('div', { className: 'sc-dupe', key: i },
@@ -971,12 +1003,262 @@ window.__ModuleLoader__.load({
                 p.same ? h('span', { className: 'sc-pill sc-pill-warn' }, '同文件') : null,
                 h('span', { className: 'sc-cost' }, p.a.file + ':' + p.a.line + ' ⇄ ' + p.b.file + ':' + p.b.line)),
               h('div', { className: 'sc-dupe-row' }, h('b', null, p.a.file), ' ', p.a.text),
-              h('div', { className: 'sc-dupe-row' }, h('b', null, p.b.file), ' ', p.b.text))
+              h('div', { className: 'sc-dupe-row' }, h('b', null, p.b.file), ' ', p.b.text),
+              (function () {
+                const k = p.a.file + ':' + p.a.line + '|' + p.b.file + ':' + p.b.line
+                if (decided[k]) return h('span', { className: 'sc-cost' }, '已记：留 ' + decided[k])
+                return h('span', { style: { display: 'inline-flex', gap: '8px', marginTop: '6px' } },
+                  h('button', {
+                    className: 'sc-btn',
+                    onClick: function () { decide(p, 'a') },
+                  }, '留 ' + p.a.file + ':' + p.a.line),
+                  h('button', {
+                    className: 'sc-btn',
+                    onClick: function () { decide(p, 'b') },
+                  }, '留 ' + p.b.file + ':' + p.b.line))
+              })())
           }),
           pairs && pairs.length
             ? h('p', { className: 'sc-lead', style: { margin: '12px 0 0' } }, COPY.audit.howto)
             : null,
         ),
+      )
+    }
+
+    // ── 自检：decay 层（后端算，与写入闸同一把尺子）────────
+    // 只读扫描 + 两个处置键（退场 / 复活）。archivedReason 那套字段还没建，
+    // 所以这是过渡版：卡片结构留用，动作集以后长成四动作（保留 / 归档 / 标记失效 / 标记错误）。
+    function DecayAuditBlock() {
+      const [run, setRun] = useState({ busy: false, data: null, err: null })
+      const [note, setNote] = useState(null)
+      const [busyId, setBusyId] = useState(null)
+      const [done, setDone] = useState({})
+      const [confirmId, setConfirmId] = useState(null)
+      const [movingId, setMovingId] = useState(null)
+      // 标记失效要填「被谁取代」（新条目 id），所以单独一个输入态
+      const [supersedeFor, setSupersedeFor] = useState(null)
+      const [supersedeId, setSupersedeId] = useState('')
+      // 归位目标：主文件里挑一个（movedTo 存名字，够 `recall` 提示用）
+      const MOVE_TARGETS = ['facts', 'self', 'voices', 'ops', 'rules', 'persona', 'docs']
+
+      const start = function () {
+        setRun({ busy: true, data: null, err: null })
+        setNote(null)
+        setDone({})
+        apiPost({ action: 'decay-audit', min: 0.55 }).then(function (res) {
+          if (!res || !res.ok) throw new Error((res && res.error) || '没返回')
+          setRun({ busy: false, data: res, err: null })
+        }, function (e) {
+          setRun({ busy: false, data: null, err: String((e && e.message) || e) })
+        })
+      }
+
+      const act = function (id, kind, to) {
+        const whyMap = {
+          drop: '自检：与主文件已有内容重复，退场（2026-12-09）',
+          restore: '自检：误判退场，复活待重判（2026-12-09）',
+          'mark-expired': '自检：内容不再成立（2026-12-09）',
+          'mark-moved': '自检：内容已在主文件，以那边为准（2026-12-09）',
+        }
+        const why = whyMap[kind] || kind
+        setBusyId(id)
+        setMovingId(null)
+        const body = { action: 'decay-act', act: kind, id: id, why: why }
+        if (to) body.to = to
+        apiPost(body).then(function (res) {
+          setBusyId(null)
+          const ok = !!(res && res.ok)
+          setNote({ ok: ok, text: String((res && (res.output || res.error)) || '没返回').trim().slice(0, 200) })
+          if (ok) {
+            const label = kind === 'mark-expired' ? 'expired' : (kind === 'mark-moved' ? 'moved → ' + to : kind)
+            setDone(function (d) { const n = Object.assign({}, d); n[id] = label; return n })
+          }
+        }, function (e) {
+          setBusyId(null)
+          setNote({ ok: false, text: String((e && e.message) || e) })
+        })
+      }
+
+      const keep = function (id) {
+        setDone(function (d) { const n = Object.assign({}, d); n[id] = 'keep'; return n })
+        setNote({ ok: true, text: '只在本页标记，没改任何数据。' })
+      }
+
+      const btns = function (p, side) {
+        const it = p[side]
+        if (!it || it.file) return null
+        const mark = done[it.id]
+        if (mark === 'keep') return h('span', { className: 'sc-cost' }, '已标：保留')
+        if (mark) return h('span', { className: 'sc-cost' }, '已处理：' + mark)
+        const rowStyle = { display: 'inline-flex', gap: '8px', marginTop: '6px', alignItems: 'center' }
+        const archived = String(it.state || 'active') === 'archived'
+        const btn = []
+        // 归档条目：先给「标原因」的键（expired / moved），再给复活。
+        // 标记落的是 archivedReason 字段，不是文本前缀——以后 recall 靠它出提示。
+        if (archived) {
+          if (movingId === it.id) {
+            MOVE_TARGETS.forEach(function (f) {
+              btn.push(h('button', { className: 'sc-btn', onClick: function () { act(it.id, 'mark-moved', f) } }, f))
+            })
+            btn.push(h('button', { className: 'sc-btn', onClick: function () { setMovingId(null) } }, '取消'))
+            return h('span', { style: rowStyle }, btn)
+          }
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { act(it.id, 'mark-expired') },
+          }, '标过期'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { setMovingId(it.id) },
+          }, '标归位并退场 →'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { act(it.id, 'restore') },
+          }, busyId === it.id ? '处理中…' : '复活'))
+        }
+        // 常驻（imp≥4 / pin）可与主文件重复 —— 不给退场键。
+        // 为什么：2026-12-09 15:53 界面上点掉了一条 imp4 的常驻副本（日语敬语那条），
+        // 规则本来就允许它重复，是按钮把它抹掉了。
+        const resident = (Number(it.imp) || 0) >= 4 || it.pin
+        if (resident) {
+          btn.push(h('span', { className: 'sc-cost' },
+            '常驻（imp' + (it.imp || '?') + (it.pin ? ' · pin' : '') + '）：可与主文件重复，不提供退场'))
+        } else {
+          const needConfirm = (Number(it.imp) || 0) >= 3 && confirmId !== it.id
+          if (supersedeFor === it.id) {
+            return h('span', { style: rowStyle },
+              h('input', {
+                className: 'sc-input',
+                style: { maxWidth: '220px' },
+                value: supersedeId,
+                placeholder: '被谁取代（新条目 id）',
+                onChange: function (e) { setSupersedeId(e.target.value) },
+              }),
+              h('button', {
+                className: 'sc-btn sc-btn-p',
+                disabled: !supersedeId.trim(),
+                onClick: function () {
+                  act(it.id, 'flag-superseded', supersedeId.trim())
+                  setSupersedeFor(null)
+                  setSupersedeId('')
+                },
+              }, '确定'),
+              h('button', { className: 'sc-btn', onClick: function () { setSupersedeFor(null) } }, '取消'))
+          }
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { act(it.id, 'mark-expired') },
+          }, '标过期'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { act(it.id, 'archive') },
+          }, '归档'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { act(it.id, 'flag-wrong') },
+          }, '标记错误'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () { setSupersedeFor(it.id); setSupersedeId('') },
+          }, '标记失效'))
+          btn.push(h('button', {
+            className: 'sc-btn',
+            disabled: busyId === it.id,
+            onClick: function () {
+              if (needConfirm) { setConfirmId(it.id); return }
+              setConfirmId(null)
+              act(it.id, 'drop')
+            },
+          }, busyId === it.id ? '处理中…' : (needConfirm ? '退场（imp' + (it.imp || '?') + '，需再点一次）' : '确认退场？')))
+        }
+        btn.push(h('button', { className: 'sc-btn', onClick: function () { keep(it.id) } }, '保留'))
+        return h('span', { style: rowStyle }, btn)
+      }
+
+      const card = function (p, key) {
+        return h('div', { className: 'sc-dupe', key: key },
+          h('div', { className: 'sc-dupe-head' },
+            h('span', { className: 'sc-dupe-score' }, p.score.toFixed(2)),
+            p.weak ? h('span', { className: 'sc-pill' }, '疑似') : null,
+            p.a.archivedReason
+              ? h('span', { className: 'sc-pill' }, p.a.archivedReason + (p.a.movedTo ? ' → ' + p.a.movedTo : ''))
+              : null,
+            p.score >= 0.75 ? h('span', { className: 'sc-pill sc-pill-warn' }, '明确重复') : null,
+            h('span', { className: 'sc-cost' },
+              (p.a.state === 'archived' ? '归档' : '活跃') + ' · imp' + (p.a.imp || '?') + (p.a.pin ? ' · pin' : '')
+              + ' · ' + p.a.id + ' ⇄ ' + (p.b.file || p.b.id || ''))),
+          h('div', { className: 'sc-dupe-row' }, h('b', null, 'decay'), ' ', p.a.text),
+          h('div', { className: 'sc-dupe-row' }, h('b', null, p.b.file || 'decay'), ' ', p.b.text),
+          btns(p, 'a'),
+          btns(p, 'b'))
+      }
+
+      const plainCard = function (it, key) {
+        return h('div', { className: 'sc-dupe', key: key },
+          h('div', { className: 'sc-dupe-head' },
+            h('span', { className: 'sc-pill' }, '归档 · 未标'),
+            h('span', { className: 'sc-cost' }, 'imp' + (it.imp || '?') + ' · ' + it.id + ' · ' + it.at)),
+          h('div', { className: 'sc-dupe-row' }, it.text),
+          btns({ a: it }, 'a'))
+      }
+
+      const d = run.data
+      return h('div', { style: { marginTop: '18px', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: '14px' } },
+        h('div', { className: 'sc-vh' },
+          h('b', null, '自检 · decay 层'),
+          h('span', { className: 'sc-path' }, '点一下才跑；口径与写入闸一致（三字组 ≥0.55）')),
+        h('p', { className: 'sc-lead', style: { margin: '0 0 10px' } },
+          '自检：检测记忆重复与冲突，避免判据污染。'),
+        h('div', { className: 'sc-cost', style: { margin: '0 0 10px', lineHeight: 1.9 } },
+          h('div', null, '标过期 —— 内容不再成立，归档；检索命中会提示「已过期，别当依据」'),
+          h('div', null, '归档 —— 保留但降为低置信，不再进注入口'),
+          h('div', null, '标错 —— 当时就写错了，检索命中直接说「别当依据」'),
+          h('div', null, '失效… —— 被别的条目取代，填新条目 id'),
+          h('div', null, '退场 —— 与主文件重复且不高频使用，离开 decay（留档 dropped.jsonl）'),
+          h('div', null, '复活 —— 误判，放回活跃重判')),
+        h('p', { className: 'sc-cost', style: { margin: '0 0 10px' } },
+          '扫三类：对主文件重复、活跃互相撞车、归档缺原因。只出候选，不动文件。'),
+        h('div', { className: 'sc-persona-bar', style: { margin: '0 0 10px' } },
+          h('button', { className: 'sc-btn sc-btn-p', onClick: start, disabled: run.busy },
+            run.busy ? '跑着…' : '跑一遍'),
+          h('span', { className: 'sc-cost' }, d
+            ? 'decay ' + d.counts.decay + ' 条（活跃 ' + d.counts.active + ' · 归档 ' + d.counts.archived + '）· 对主文件 '
+              + d.counts.vsMain + ' · 疑似 ' + (d.counts.vsWeak || 0) + ' · 撞车 ' + d.counts.vsSelf + ' · 缺原因 ' + d.counts.missingReason
+            : '没跑过')),
+        run.err ? h('div', { className: 'sc-note sc-note-bad' }, run.err) : null,
+        note ? h('div', { className: note.ok ? 'sc-note' : 'sc-note sc-note-bad' }, note.text) : null,
+        // 2026-12-09：活跃 / 归档分两块。归档那一块的处理方式和活跃完全不同
+        //（活跃是「要不要下架」，归档是「标原因 / 复活 / 退场」），混在一起点错率高。
+        (function () {
+          if (!d) return null
+          const all = (d.vsMain || []).concat(d.vsWeak || [], d.vsSelf || [])
+          const actPairs = all.filter(function (p) { return (p.a.state || 'active') !== 'archived' })
+          const arcPairs = all.filter(function (p) { return (p.a.state || 'active') === 'archived' })
+          const un = d.unmarked || []
+          return h('div', null,
+            h('div', { className: 'sc-memo-sec', style: { margin: '4px 0 8px' } },
+              '活跃 · ' + actPairs.length + ' 对候选（' + (d.counts ? d.counts.active : '?') + ' 条）'),
+            actPairs.length ? actPairs.map(card) : h('div', { className: 'sc-empty', style: { padding: '6px 0' } }, '活跃条目没有重复候选。'),
+            h('div', { className: 'sc-memo-sec', style: { margin: '18px 0 8px' } },
+              '归档 · ' + (un.length + arcPairs.length) + ' 条（' + (d.counts ? d.counts.archived : '?') + ' 条归档，已标 '
+              + ((d.counts && d.counts.marked) || 0) + '）'),
+            un.length
+              ? h('p', { className: 'sc-lead', style: { margin: '0 0 8px' } },
+                  '未标原因：内容不成立 → 标过期；已在主文件里 → 标归位并退场；还成立且主文件里没有 → 复活。')
+              : null,
+            un.map(function (it) { return plainCard(it, 'un-' + it.id) }),
+            arcPairs.map(function (p, i) { return card(p, 'arc-' + i) }),
+            (!un.length && !arcPairs.length)
+              ? h('div', { className: 'sc-empty', style: { padding: '6px 0' } }, '归档全部标完，没有待处理项。')
+              : null)
+        })(),
       )
     }
 
@@ -1145,13 +1427,130 @@ window.__ModuleLoader__.load({
     // 记忆页顶部：衰减层 / 长期层。长期层只读，写入口仍然只走 pending/memctl。
     function MemoryTabs(props) {
       return h('div', { className: 'sc-tabs' },
-        [['decay', COPY.memory.decayTab], ['long', COPY.memory.longTab]].map(function (t) {
+        [['decay', COPY.memory.decayTab], ['long', COPY.memory.longTab], ['kb', '知识库']].map(function (t) {
           return h('button', {
             key: t[0],
             className: 'sc-tab' + (props.view === t[0] ? ' sc-tab-on' : ''),
             onClick: function () { props.onChange(t[0]) },
           }, t[1])
         }))
+    }
+
+    // 2026-12-09：知识库页。左边常驻文件清单（KB_FILES + docs/*.md），右边是「差异 / 全文」两块——
+    // 既看每天变了什么，也当这几个文件的随手查看器，不用再去翻路径。
+    function KnowledgeBaseView() {
+      const [data, setData] = useState({ loading: true, base: null, files: [], err: null })
+      const [pick, setPick] = useState(null)
+      const [mode, setMode] = useState('diff')
+      const [doc, setDoc] = useState({ path: null, text: '', loading: false, err: null })
+      const [stamp, setStamp] = useState(Date.now())   // 手动刷新用
+      const load = useCallback(function () {
+        apiPost({ action: 'kb-diff' }).then(function (res) {
+          if (!res || !res.ok) {
+            // 不在这里 throw——throw 会变成没人接的 rejected promise，界面永远停在「读备份中…」
+            setData({ loading: false, base: null, files: [], err: String((res && (res.error || res.message)) || '没返回') })
+            return
+          }
+          const files = res.files || []
+          setData({ loading: false, base: res.base, files: files, err: null })
+          setPick(function (p) {
+            if (p && files.some(function (f) { return f.path === p })) return p
+            return files.length ? files[0].path : null
+          })
+        }, function (e) {
+          setData({ loading: false, base: null, files: [], err: String((e && e.message) || e) })
+        })
+      }, [stamp])
+      useEffect(function () { load() }, [load])
+
+      const cur = data.files.filter(function (f) { return f.path === pick })[0] || null
+      const hasDiff = !!(cur && cur.lines && cur.lines.length)
+      const showDiff = mode === 'diff' && hasDiff
+
+      // 全文按需拉：只要不在看差异，就去取这份文件
+      useEffect(function () {
+        if (!pick || showDiff) return
+        setDoc({ path: pick, text: '', loading: true, err: null })
+        apiPost({ action: 'kb-file', path: pick }).then(function (res) {
+          if (!res || !res.ok) {
+            setDoc({ path: pick, text: '', loading: false, err: String((res && (res.error || res.message)) || '没返回') })
+            return
+          }
+          setDoc({ path: pick, text: res.text || '', loading: false, err: null })
+        }, function (e) {
+          setDoc({ path: pick, text: '', loading: false, err: String((e && e.message) || e) })
+        })
+      }, [pick, showDiff, stamp])
+
+      if (data.loading) return h('div', { className: 'sc-empty' }, '读备份中…')
+      if (data.err) return h('div', { className: 'sc-note sc-note-bad' }, data.err)
+      if (!data.files.length) return h('div', { className: 'sc-empty' }, '知识库里还没有文件。')
+
+      const pane = {
+        margin: 0, height: '460px', overflow: 'auto', fontSize: '11.5px',
+        lineHeight: '1.65', background: 'var(--dsw-alias-bg-layer-1)',
+        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '8px',
+        padding: '10px 12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+      }
+
+      let body = null
+      if (!cur) body = h('div', { className: 'sc-empty' }, '选左边一个文件')
+      else if (showDiff) body = h('pre', { style: pane }, cur.lines.map(function (l, i) {
+        return h('div', {
+          key: i,
+          style: {
+            color: l.t === '+' ? '#15803d' : '#b91c1c',
+            background: l.t === '+' ? 'color-mix(in srgb,#16a34a 10%,transparent)' : 'color-mix(in srgb,#dc2626 10%,transparent)',
+          },
+        }, l.t + ' ' + l.s)
+      }))
+      else if (doc.loading || doc.path !== pick) body = h('div', { className: 'sc-empty' }, '读文件中…')
+      else if (doc.err) body = h('div', { className: 'sc-note sc-note-bad' }, doc.err)
+      else body = h('pre', { style: pane }, doc.text.split('\n').map(function (s, i) {
+        return h('div', { key: i }, s || ' ')
+      }))
+
+      return h('div', { className: 'sc-memory-subpanel' },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', margin: '0 0 10px', flexWrap: 'wrap' } },
+          h('span', { className: 'sc-cost' },
+            data.base ? '与 ' + data.base + ' 的备份对比' : '没有备份基线，只能看全文'),
+          h('button', { className: 'sc-btn', style: { fontSize: '11.5px', padding: '3px 9px' }, onClick: function () { setStamp(Date.now()) } }, '刷新'),
+          h('span', { style: { flex: 1 } }),
+          h('button', {
+            className: 'sc-btn' + (mode === 'diff' ? ' sc-btn-p' : ''), style: { fontSize: '11.5px', padding: '3px 9px' },
+            onClick: function () { setMode('diff') }, disabled: !hasDiff,
+          }, '差异'),
+          h('button', {
+            className: 'sc-btn' + (mode === 'full' ? ' sc-btn-p' : ''), style: { fontSize: '11.5px', padding: '3px 9px' },
+            onClick: function () { setMode('full') },
+          }, '全文')),
+        h('div', { style: { display: 'flex', gap: '14px', alignItems: 'flex-start' } },
+          h('div', { style: { width: '260px', flex: '0 0 260px', maxHeight: '460px', overflow: 'auto' } },
+            data.files.map(function (f) {
+              const on = f.path === pick
+              const badge = !f.inBackup ? '无基线'
+                : (f.added || f.removed) ? '+' + f.added + ' −' + f.removed : '无改动'
+              return h('button', {
+                key: f.path,
+                className: 'sc-btn',
+                style: {
+                  display: 'block', width: '100%', textAlign: 'left', marginBottom: '6px',
+                  fontSize: '11.5px', padding: '6px 8px',
+                  borderColor: on ? 'var(--dsw-alias-brand-primary)' : undefined,
+                },
+                onClick: function () { setPick(f.path); setMode((f.added || f.removed) ? 'diff' : 'full') },
+              },
+              h('div', null, f.path),
+              h('div', { className: 'sc-cost' }, badge))
+            })),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { className: 'sc-cost', style: { marginBottom: '6px' } },
+              pick + ' · ' + (showDiff
+                ? ('+' + cur.added + ' −' + cur.removed + (cur.truncated ? '（只显示前 400 行差异）' : ''))
+                : (cur && (cur.added || cur.removed) ? '当前显示全文（这一份有改动，可切「差异」）' : '当前显示全文'))),
+            body)
+        )
+      )
     }
 
     function LongTermView() {
@@ -1210,8 +1609,6 @@ window.__ModuleLoader__.load({
       const [onlyExpiring, setOnlyExpiring] = useState(false)
       const [note, setNote] = useState(null)
       const [busyId, setBusyId] = useState(null)
-      // 哪些行展开成了全文（默认显示钩子 = 注入时看到的样子）
-      const [openIds, setOpenIds] = useState({})
 
       const loadRows = useCallback(function () {
         return loadFileLines('decay').then(function (lines) {
@@ -1257,6 +1654,85 @@ window.__ModuleLoader__.load({
         })
       }
 
+      // 2026-12-09：行内操作。自检只能给出「撞了」的候选，眼看出问题的条目得能就地处理。
+      // 写入口仍是 memctl（decay-act），这里只送 id 和动作。
+      const [rowActing, setRowActing] = useState(null)
+      const [rowMoving, setRowMoving] = useState(null)
+      const [rowSupersede, setRowSupersede] = useState(null)
+      const [rowSupId, setRowSupId] = useState('')
+      const [archivedOpen, setArchivedOpen] = useState(false)
+      const [archivedLimit, setArchivedLimit] = useState(5)
+      const ROW_TARGETS = ['facts', 'self', 'voices', 'ops', 'rules', 'persona', 'role', 'docs']
+      const rowAct = function (r, kind, to) {
+        setRowActing(r.id)
+        const body = { action: 'decay-act', act: kind, id: r.id, why: '审阅台手动处理（2026-12-09）' }
+        if (to) body.to = to
+        if (kind === 'flag-superseded') body.why = '审阅台：已被后来条目取代'
+        apiPost(body).then(function (res) {
+          setRowActing(null)
+          setRowMoving(null)
+          setRowSupersede(null)
+          setRowSupId('')
+          setNote({ ok: !!(res && res.ok), text: String((res && (res.output || res.error)) || '没返回').trim().slice(0, 160) })
+          loadRows()
+          loadLog()
+        }, function (e) {
+          setRowActing(null)
+          setNote({ ok: false, text: String((e && e.message) || e) })
+        })
+      }
+      const rowButtons = function (r) {
+        const archived = r.state === 'archived'
+        const busy = rowActing === r.id
+        const small = { fontSize: '11.5px', padding: '3px 8px' }
+        const btn = function (label, onClick, disabled) {
+          return h('button', { className: 'sc-btn', style: small, disabled: busy || disabled, onClick: onClick }, label)
+        }
+        if (rowSupersede === r.id) {
+          return h('span', { style: { display: 'inline-flex', gap: '6px' } },
+            h('input', {
+              className: 'sc-input',
+              style: { maxWidth: '150px', fontSize: '11.5px', padding: '4px 8px' },
+              value: rowSupId,
+              placeholder: '新条目 id',
+              onChange: function (e) { setRowSupId(e.target.value) },
+            }),
+            btn('确定', function () { if (rowSupId.trim()) rowAct(r, 'flag-superseded', rowSupId.trim()) }, !rowSupId.trim()),
+            btn('取消', function () { setRowSupersede(null) }))
+        }
+        if (rowMoving === r.id) {
+          return h('span', { style: { display: 'inline-flex', gap: '4px', flexWrap: 'wrap' } },
+            ROW_TARGETS.map(function (f) {
+              return h('button', {
+                key: f, className: 'sc-btn', style: small, disabled: busy,
+                onClick: function () { rowAct(r, 'mark-moved', f) },
+              }, f)
+            }),
+            btn('取消', function () { setRowMoving(null) }))
+        }
+        if (archived) {
+          return h('span', { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap' } },
+            btn('标过期', function () { rowAct(r, 'mark-expired') }),
+            btn('归位→', function () { setRowMoving(r.id) }),
+            btn('复活', function () { rowAct(r, 'restore') }))
+        }
+        return h('span', { style: { display: 'inline-flex', gap: '6px', flexWrap: 'wrap' } },
+          btn('标过期', function () { rowAct(r, 'mark-expired') }),
+          btn('归档', function () { rowAct(r, 'archive') }),
+          btn('标错', function () { rowAct(r, 'flag-wrong') }),
+          btn('失效…', function () { setRowSupersede(r.id); setRowSupId('') }),
+          btn('退场', function () { rowAct(r, 'drop') }))
+      }
+
+      if (view === 'kb') {
+        return h('div', { className: 'sc-page' },
+          h(PageHeading, { name: 'memory' }, COPY.memory.title),
+          h('p', { className: 'sc-lead' }, '知识库：ops / role / facts / self / voices / docs 与备份的差异。'),
+          h('div', { className: 'sc-memory-panel' },
+            h(MemoryTabs, { view: view, onChange: setView }),
+            h(KnowledgeBaseView)))
+      }
+
       if (view === 'long') {
         return h('div', { className: 'sc-page' },
           h(PageHeading, { name: 'memory' }, COPY.memory.title),
@@ -1278,17 +1754,28 @@ window.__ModuleLoader__.load({
         const n = Math.min(5, Math.max(1, Number(r.imp) || 0))
         dist[n] = (dist[n] || 0) + 1
       })
-      const shown = onlyExpiring ? activeRows.filter(function (r) { return exitDays(r) != null }) : rows
+      // 2026-12-09：活跃 / 归档分两张表。之前是同一张表里按 imp 混排，
+      // 「已归档」只是最后一列的字样，扫一眼分不清哪条还能用。
+      const archivedRows = rows.filter(function (r) { return r.state === 'archived' })
+      const activeShown = onlyExpiring ? activeRows.filter(function (r) { return exitDays(r) != null }) : activeRows
 
       // 按 imp 分组的平铺表：同 imp 连续的一段前插一行组头，方便成批处理
-      const grouped = []
-      shown.forEach(function (r, i) {
-        const imp = Number(r.imp) || 0
-        if (i === 0 || Number(shown[i - 1].imp) !== imp) {
-          grouped.push({ head: true, imp: imp, count: shown.filter(function (x) { return Number(x.imp) === imp }).length })
-        }
-        grouped.push({ head: false, r: r, i: i })
-      })
+      const groupByImp = function (list) {
+        const g = []
+        list.forEach(function (r, i) {
+          const imp = Number(r.imp) || 0
+          if (i === 0 || Number(list[i - 1].imp) !== imp) {
+            g.push({ head: true, imp: imp, count: list.filter(function (x) { return Number(x.imp) === imp }).length })
+          }
+          g.push({ head: false, r: r, i: i })
+        })
+        return g
+      }
+      const groupedActive = groupByImp(activeShown)
+      // 2026-12-09：归档默认折叠，展开先给 5 条，「再加载」每次加 10。
+      // 归档只会越来越多，一次全铺会把活跃段挤到很下面。
+      const shownArchived = archivedRows.slice(0, archivedLimit)
+      const groupedArchived = groupByImp(shownArchived)
 
       return h('div', { className: 'sc-page' },
         h(PageHeading, { name: 'memory' }, COPY.memory.decayTitle),
@@ -1317,24 +1804,20 @@ window.__ModuleLoader__.load({
             onClick: function () { setOnlyExpiring(function (v) { return !v }) },
           }, onlyExpiring ? '只看会归档的（' + expiring + '）' : '全部（' + rows.length + '）')),
         note ? h('div', { className: 'sc-note' + (note.ok ? '' : ' sc-note-bad') }, note.text) : null,
-        h('div', { className: 'sc-table-wrap' },
-          h('table', { className: 'sc-table' },
-            h('thead', null, h('tr', null,
-              h('th', null, 'imp'), h('th', null, '清晰度'), h('th', null, '内容'), h('th', null, '来源'), h('th', null, '距归档'))),
-            h('tbody', null, grouped.map(function (g, gi) {
+        h(DecayAuditBlock, null),
+        (function () {
+          const renderRows = function (grouped, keyPrefix) {
+            return h('tbody', null, grouped.map(function (g, gi) {
               if (g.head) {
-                return h('tr', { key: 'h' + gi, className: 'sc-group' },
-                  h('td', { colSpan: 5 }, 'imp ' + g.imp + ' · ' + g.count + ' 条'))
+                return h('tr', { key: keyPrefix + 'h' + gi, className: 'sc-group' },
+                  h('td', { colSpan: 6 }, 'imp ' + g.imp + ' · ' + g.count + ' 条'))
               }
               const r = g.r
               const imp = Number(r.imp) || 0
               const days = exitDays(r)
               const archived = r.state === 'archived'
               const full = String(r.text || '')
-              const hook = String(r.short || '')
-              const isOpen = !!openIds[r.id]
-              const canOpen = !isOpen && hook.length > 0 && full.length > hook.length
-              return h('tr', { key: r.id || g.i },
+              return h('tr', { key: keyPrefix + (r.id || g.i) },
                 h('td', null, h('select', {
                   className: 'sc-imp-sel sc-imp-' + Math.min(5, Math.max(1, imp)),
                   value: String(imp),
@@ -1351,21 +1834,56 @@ window.__ModuleLoader__.load({
                     r.pin ? h('span', { className: 'sc-lv sc-lv-pin' }, 'pin') : null,
                     r.tag ? h('span', { className: 'sc-kind sc-kind-tag' }, '#' + r.tag) : null,
                     r.collapsed ? h('span', { className: 'sc-kind' }, '折叠') : null,
-                    r.pointerFor ? h('span', { className: 'sc-kind' }, '指针 → ' + r.pointerFor) : null),
-                  h('div', {
-                    className: 'sc-tx-cell' + (canOpen ? ' sc-tx-open' : ''),
-                    title: canOpen ? '点开看全文（' + full.length + ' 字）' : full,
-                    onClick: function () {
-                      if (!canOpen) return
-                      setOpenIds(function (m) { const n = Object.assign({}, m); n[r.id] = true; return n })
-                    },
-                  }, isOpen || !hook ? full : hook,
-                    canOpen ? h('span', { className: 'sc-tx-more' }, ' 展开') : null)),
+                    r.pointerFor ? h('span', { className: 'sc-kind' }, '指针 → ' + r.pointerFor) : null,
+                    // 2026-12-09：归档原因要看得见——不然「已归档」只是个状态，看不出该不该信
+                    archived
+                      ? h('span', { className: 'sc-kind sc-arch' },
+                          r.archivedReason === 'expired' ? '已过期'
+                            : r.archivedReason === 'moved' ? '已归位→' + (r.movedTo || '主文件')
+                              : '归档·未标原因')
+                      : null,
+                    r.flag === 'wrong' ? h('span', { className: 'sc-kind' }, '写错') : null,
+                    r.supersededBy ? h('span', { className: 'sc-kind' }, '被 #' + r.supersededBy + ' 取代') : null),
+                  h('div', { className: 'sc-tx-cell', title: full }, full)),
                 h('td', { className: 'sc-when sc-src-cell' }, r.src || ''),
                 h('td', { className: 'sc-days ' + (archived ? 'sc-days-arch' : days == null ? 'sc-days-never' : days <= 7 ? 'sc-days-hot' : days <= 30 ? 'sc-days-warm' : 'sc-days-cool') },
-                  archived ? '已归档' : days == null ? '永不' : days + ' 天',
-                  hook ? h('div', { className: 'sc-hooklen' }, '钩 ' + hook.length + ' 字') : null))
-            })))),
+                  archived ? '已归档' : days == null ? '永不' : days + ' 天'),
+                h('td', null, rowButtons(r)))
+            }))
+          }
+          const table = function (grouped, keyPrefix) {
+            return h('table', { className: 'sc-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, 'imp'), h('th', null, '清晰度'), h('th', null, '内容'), h('th', null, '来源'), h('th', null, '距归档'), h('th', null, '操作'))),
+              renderRows(grouped, keyPrefix))
+          }
+          return h('div', null,
+            h('div', { className: 'sc-memo-sec', style: { margin: '14px 0 6px' } },
+              '活跃 · ' + activeShown.length + ' 条'),
+            activeShown.length
+              ? h('div', { className: 'sc-table-wrap' }, table(groupedActive, 'a-'))
+              : h('div', { className: 'sc-empty', style: { padding: '8px 0' } }, '没有活跃条目。'),
+            h('div', { className: 'sc-memo-sec', style: { margin: '20px 0 6px', display: 'flex', alignItems: 'center', gap: '10px' } },
+              h('button', {
+                className: 'sc-btn',
+                style: { fontSize: '11.5px', padding: '3px 9px' },
+                onClick: function () { setArchivedOpen(function (v) { return !v }) },
+              }, archivedOpen ? '▾' : '▸'),
+              '归档 · ' + archivedRows.length + ' 条（低置信；命中时会提示原因）'),
+            archivedOpen
+              ? (archivedRows.length
+                ? h('div', null,
+                  h('div', { className: 'sc-table-wrap' }, table(groupedArchived, 'r-')),
+                  archivedRows.length > archivedLimit
+                    ? h('div', { style: { marginTop: '8px' } },
+                      h('button', {
+                        className: 'sc-btn',
+                        onClick: function () { setArchivedLimit(function (n) { return n + 10 }) },
+                      }, '再加载 10 条（还有 ' + (archivedRows.length - archivedLimit) + '）'))
+                    : null)
+                : h('div', { className: 'sc-empty', style: { padding: '8px 0' } }, '没有归档条目。'))
+              : null)
+        })(),
         logRows.length
           ? h('div', { className: 'sc-logbox' },
             h('div', { className: 'sc-memo-sec' }, '最近改动（' + logRows.length + ' 条，最新在上）'),
