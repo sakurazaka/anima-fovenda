@@ -2,11 +2,15 @@
 
 ![Anima Fovenda — 记忆层](docs/banner.jpg)
 
-> **只作分享，原样提供。** 这是自用工具，公开是为了让人看和 fork：**不接 issue，不看 PR**。想改就自己 fork。
->
-> **早期版本（0.2.x），接口可能变。** 最近挪过位置的东西：`memctl add` 现在要 `--by owner` 或 `--from-pending`；`paths.mjs` 的 `P.handoff` 是目录。升级前先看 `CHANGELOG.md`。
+**给 DeepSeek Harness 用的记忆审阅台。** 一条规矩贯穿全部设计：**没有经过人的决定，什么都不会进记忆。**
 
-DSH（DeepSeek Harness）的记忆审阅台：侧栏一个面板，六个 tab —— 待审、人格快照对比、规则、衰减/长期记忆、备忘、检索。
+侧栏一个面板，六个 tab —— 待审、人格快照对比、规则、衰减/长期记忆、备忘、检索。记忆就是普通文件（Markdown + JSONL），检索用本地 SQLite，不依赖任何外部服务。
+
+**安装：** 见 [首次安装](#首次安装) · **变更：** [CHANGELOG](CHANGELOG.md) · **安全：** [SECURITY.md](SECURITY.md)
+
+> 当前版本 **0.2.x**，接口仍可能变。最近挪过位置的东西：`memctl add` 要 `--by owner` 或 `--from-pending`；`paths.mjs` 的 `P.handoff` 是目录。升级前先看 `CHANGELOG.md`。
+
+**反馈与贡献：** 有问题、有装不上的情况，开 issue 说清环境和你试过什么。提 PR 欢迎，但请先写清改什么、为什么；涉及契约的改动（数据结构、CLI 参数、API 形状）先开 issue 聊一次，免得白写。
 
 记忆文件默认只经 CLI 写，浏览器不直接碰；规则文件是唯一可直接编辑的文本面，保存前会备份并检查 mtime 冲突。
 

@@ -2,13 +2,17 @@
 
 ![Anima Fovenda — a memory layer](docs/banner.jpg)
 
-> **Shared as-is.** This is a personal tool published for reading and forking: **Issues are disabled and PRs are not reviewed.** If you need it to behave differently, fork it and change it.
->
-> **Early release (0.2.x). Interfaces may change between minor versions.** Things that have moved recently: `memctl add` now needs `--by owner` or `--from-pending`, and `paths.mjs` exposes `P.handoff` as a directory. Read `CHANGELOG.md` before upgrading.
+**A memory-review console for DeepSeek Harness.** One rule runs through the whole design: **nothing enters memory without a human decision.**
 
-A memory-review console for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). One sidebar panel, six tabs: pending facts, persona snapshot diff, rules, decay/long-term memory, memo, and search.
+A sidebar panel with six tabs — pending facts, persona snapshot diff, rules, decay / long-term memory, memo, and search. Memory is plain files (Markdown + JSONL); search is local SQLite; no external services.
 
-中文安装说明：[README.zh-CN.md](README.zh-CN.md)
+**Install:** see [First-time install](#first-time-install) · **Changes:** [CHANGELOG](CHANGELOG.md) · **Security:** [SECURITY.md](SECURITY.md)
+
+> Current version **0.2.x** — interfaces may still change. Things that moved recently: `memctl add` needs `--by owner` or `--from-pending`, and `paths.mjs` exposes `P.handoff` as a directory. Read `CHANGELOG.md` before upgrading.
+
+**Feedback and contributions:** if something breaks or will not install, open an issue with your environment and what you already tried. PRs are welcome — state what you change and why; for anything touching a contract (data shape, CLI flags, API surface) open an issue first so the work is not wasted.
+
+中文说明：[README.zh-CN.md](README.zh-CN.md)
 
 The plugin is deliberately **read-mostly**: memory files are written through the CLI, not by the browser. The rules file is the one editable text surface, with backups and mtime conflict detection.
 
