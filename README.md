@@ -88,7 +88,7 @@ One discipline matters more than the tooling: **when a doc is stale, do not quie
 
 - **No context compaction, and no summaries as evidence.** Whatever got compacted still sits in `raw`, day by day. A summary can be an entry point, never a conclusion.
 - **No millisecond‑recall benchmark.** Local SQLite, fast enough — what matters is getting the original words back with their layer and score.
-- **No cross‑host abstraction layer.** DSH only. Generic MCP‑host adaptation is out of scope.
+- **No cross‑host abstraction layer.** DSH only; generic MCP‑host adaptation is out of scope. The memory itself is plain text — another platform can read it as is, but the pending gate, archive reasons and audit trail are **guarantees you would have to rebuild yourself**.
 - **No background writes.** There is no auto‑distillation; anything entering the hot layer goes through the pending queue and a human.
 
 ## Trade-offs, and the levers they leave you
