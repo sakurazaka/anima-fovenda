@@ -173,7 +173,7 @@ copy runtime\memctl.mjs D:\anima-data\
 
 `init.mjs` 会建 `memory/`、`identity/`、`MEMO.md`、`CHANGELOG.md`，不会覆盖已有文件。
 
-生成的东西分两类：**带结构模板的**（`facts.md`、`self/self.md`、`self/voices.md`、`ops.md`、`role.md`、`MEMO.md`、四个 `.jsonl`）和**空的**（`identity/persona.md`、`identity/rules.md`——人格和规则要自己填）。所以包里不带这些文件，一律以 `init.mjs` 生成的为准。
+生成的东西分三类：**带结构模板的**（`facts.md`、`self/self.md`、`self/voices.md`、`ops.md`、`role.md`、`MEMO.md`、四个 `.jsonl`）、**带默认内容的**（`identity/rules.md`——六条基础纪律，每条都能删）、**空的**（`identity/persona.md`——人格要自己写）。所以包里不带这些文件，一律以 `init.mjs` 生成的为准。
 
 > `role.md` 是**可选的角色设定表**：写 persona 没写到的细节（外貌、作息、习惯、界限）。它**不进系统提示**，但**默认进索引**——`mem-index.py` 的 `DOCS` 里就带着它，所以提问命中时能被 `recall` 拉出来，属于「按需可查的设定」而不是死档。不想用可以直接删，删掉不影响任何功能。
 
@@ -278,7 +278,7 @@ curl "http://127.0.0.1:<port>/anima-fovenda/api?action=state"
 | 侧栏没有 Anima Fovenda | 装完是否完全重启 DSH？插件管理器目标是否是 `plugin/`？`plugin/package.json` 是否带 BOM？ |
 | API 返回 404 | host 没加载。看 DSH 日志、profile 的 bundle 列表、`ANIMA_DATA`。 |
 | `找不到 tools/paths.mjs` | `ANIMA_DATA` 要指向包含 `tools/paths.mjs` 的那层；`setx` 后要开新终端。 |
-| 规则页是空的 | 正常，identity 模板本来就是空的；写 `identity/rules.md`。 |
+| 规则页是空的 | `identity/rules.md` 里六条默认纪律被删光了。空文件 = 不注入规则，不报错。 |
 | 检索 tab 报错 | 先读错误原文：它会说明试过哪些解释器。备好 Python 3 + `jieba`（会话索引再加 `zstandard`）。 |
 | 改了设置但 DSH 没变 | `setx` 只影响新进程；完全退出 DSH 再重开。 |
 | UI 改了没生效 | client 改动刷页面；`index.js` 改动要重启 DSH。 |

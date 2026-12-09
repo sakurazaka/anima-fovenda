@@ -173,7 +173,7 @@ copy runtime\memctl.mjs D:\anima-data\
 
 `init.mjs` creates `memory/`, `identity/`, `MEMO.md` and `CHANGELOG.md`, and never overwrites an existing file.
 
-It seeds two kinds of files: **structured templates** (`facts.md`, `self/self.md`, `self/voices.md`, `ops.md`, `role.md`, `MEMO.md`, the four `.jsonl` files) and **empty ones** (`identity/persona.md`, `identity/rules.md` — write your own). The package deliberately ships none of them; `init.mjs` is the single source of truth.
+It seeds three kinds of files: **structured templates** (`facts.md`, `self/self.md`, `self/voices.md`, `ops.md`, `role.md`, `MEMO.md`, the four `.jsonl` files), **files with default content** (`identity/rules.md` — six basic rules, every one deletable), and **empty ones** (`identity/persona.md` — write your own). The package deliberately ships none of them; `init.mjs` is the single source of truth.
 
 > `role.md` is an **optional character sheet**: details that persona.md does not carry (looks, schedule, habits, boundaries). It is **never injected into the system prompt**, but it **is indexed by default** — `mem-index.py` lists it in `DOCS`, so `recall` can surface it when a question matches. It is a setting you can look up on demand, not a dead file. Delete it and nothing breaks.
 
@@ -274,7 +274,7 @@ If you pick C, two habits matter: **report numbers** (file count and size; a >5%
 | Sidebar item missing | Did you fully restart DSH after adding the bundle? Is the plugin manager target `plugin/`? Does `plugin/package.json` have a BOM? |
 | API returns 404 | Host half not loaded. Check DSH logs, the profile bundle list, and `ANIMA_DATA`. |
 | `找不到 tools/paths.mjs` | `ANIMA_DATA` must point to the folder that contains `tools/paths.mjs`. Open a **new** terminal after `setx`. |
-| Rules page empty | Normal: the identity templates are empty. Write `identity/rules.md`. |
+| Rules page empty | The six default rules in `identity/rules.md` were deleted. An empty file simply means no injected rules — not an error. |
 | Search tab errors | Read the error text first: it lists which interpreters were tried. Install Python 3 + `jieba` (plus `zstandard` for session indexing). |
 | Settings changed but DSH still uses old values | `setx` only affects new processes. Quit DSH completely and reopen it. |
 | UI changes not visible | Client changes need a page refresh; `index.js` changes need a full DSH restart. |
