@@ -313,6 +313,8 @@ The plugin provides the queue and the accept/reject/route actions. It does **not
 
 Entries need a source (`--src`), and accept/reject is a human decision. Daily caps and timing are deployment conventions, not plugin defaults.
 
+**Queues pile up, so there are two reminders**: the nightly summary (`memctl heat`) carries a `pending N · oldest X days` line and adds ⚠ past 10 entries or 14 days; and `pending.mjs expire --days 30` turns overdue candidates into `rejected` — **kept on record, not deleted**, with a reason like `auto-dropped after N days`, so anything can be recovered by id.
+
 When accepting into decay, the card shows the agent's **suggested imp**. You choose the final imp; the decay record stores only that final value. The suggestion and the decision are both written to `imp-log.jsonl` for calibration.
 
 ### 0.2.5: `memctl add` has a soft gate

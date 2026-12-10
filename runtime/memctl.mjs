@@ -340,6 +340,23 @@ function memoOpenCount() {
   } catch { return null }
 }
 
+// 2026-12-10：待审堆积提醒。人点头是好规矩，但队列一多就没人看了——
+// 所以把「积了多少、最旧多久」摆到每天一定会读到的 heat 头部，超期由 pending expire 收走。
+const PENDING_STALE_DAYS = 14
+function pendingLine() {
+  try {
+    const raw = fs.readFileSync(P.pendingFacts, 'utf8')
+    const rows = raw.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l))
+      .filter((r) => (r.status || 'pending') === 'pending')
+    if (!rows.length) return []
+    const ages = rows.map((r) => (Date.now() - new Date(r.at || Date.now()).getTime()) / 86400000)
+    const oldest = Math.max(0, Math.round(Math.max(...ages)))
+    const warn = rows.length >= 10 || oldest >= PENDING_STALE_DAYS
+    return ['> ' + (warn ? '⚠ ' : '') + `待审：${rows.length} 条 · 最旧 ${oldest} 天`
+      + (warn ? '（积压了；`pending.mjs list` 过一遍，30 天会自动扔掉）' : '')]
+  } catch { return [] }
+}
+
 function heat(budget = 800, outPath, opts = {}) {
   const b = selectBlock(budget, opts)
   const at = new Date().toLocaleString('sv-SE').slice(0, 16)
@@ -351,6 +368,7 @@ function heat(budget = 800, outPath, opts = {}) {
     '> **别手改这里** —— 要改的是 `memory/decay.jsonl`，下次衰减会盖回来。',
     `> 生成：${at} · 预算 ${budget} 字 · ${b.lines.length} 条 · pin ${b.pinned.length} · ${mixOf(b.usedByImp) || '空'}`,
     ...(memoOpenCount() === null ? [] : [`> 未办：MEMO ${memoOpenCount()} 条（他没拍板 / 没做完的；只报数，别展开）`]),
+    ...pendingLine(),
     '> 一条一句整话；装不下的整条不列，末尾给 id。要全文 `memctl get <id>`，要按词找 `memctl find <词>`。',
     '',
   ].join('\n')

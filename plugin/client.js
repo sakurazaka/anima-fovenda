@@ -1230,7 +1230,7 @@ window.__ModuleLoader__.load({
             run.busy ? '跑着…' : '跑一遍'),
           h('span', { className: 'sc-cost' }, d
             ? 'decay ' + d.counts.decay + ' 条（活跃 ' + d.counts.active + ' · 归档 ' + d.counts.archived + '）· 对主文件 '
-              + d.counts.vsMain + ' · 疑似 ' + (d.counts.vsWeak || 0) + ' · 撞车 ' + d.counts.vsSelf + ' · 缺原因 ' + d.counts.missingReason
+              + d.counts.vsMain + ' · 疑似 ' + (d.counts.vsWeak || 0) + ' · 撞车 ' + d.counts.vsSelf + ' · 矛盾 ' + (d.counts.conflicts || 0) + ' · 缺原因 ' + d.counts.missingReason
             : '没跑过')),
         run.err ? h('div', { className: 'sc-note sc-note-bad' }, run.err) : null,
         note ? h('div', { className: note.ok ? 'sc-note' : 'sc-note sc-note-bad' }, note.text) : null,
@@ -1244,6 +1244,23 @@ window.__ModuleLoader__.load({
           const un = d.unmarked || []
           return h('div', null,
             h('div', { className: 'sc-memo-sec', style: { margin: '4px 0 8px' } },
+              '疑似矛盾 · ' + ((d.conflicts || []).length) + ' 对（字面像、方向相反）'),
+            (d.conflicts || []).length
+              ? h('div', null,
+                h('p', { className: 'sc-lead', style: { margin: '0 0 8px' } },
+                  '两边很可能不能同时成立——比一比哪条是现行的，把另一条「标过期」或退场。这里只标出来，不自动改。'),
+                (d.conflicts || []).map(function (p, i) {
+                  return h('div', { key: 'cf-' + i, className: 'sc-dupe-card', style: { borderColor: '#d97706' } },
+                    h('div', { className: 'sc-dupe-head' },
+                      h('span', { className: 'sc-kind sc-kind-tag', style: { color: '#b45309' } }, p.why),
+                      h('span', { className: 'sc-cost' }, '重合 ' + Math.round(p.score * 100) + '% · ' + p.a.id)),
+                    h('div', { className: 'sc-dupe-row' }, p.a.text),
+                    h('div', { className: 'sc-dupe-row', style: { opacity: 0.85 } },
+                      (p.b.file ? p.b.file + '：' : p.b.id + '：') + p.b.text),
+                    btns({ a: p.a }, 'cf-a-' + i))
+                }))
+              : h('div', { className: 'sc-empty', style: { padding: '4px 0 10px' } }, '没发现方向相反的条目。'),
+            h('div', { className: 'sc-memo-sec', style: { margin: '18px 0 8px' } },
               '活跃 · ' + actPairs.length + ' 对候选（' + (d.counts ? d.counts.active : '?') + ' 条）'),
             actPairs.length ? actPairs.map(card) : h('div', { className: 'sc-empty', style: { padding: '6px 0' } }, '活跃条目没有重复候选。'),
             h('div', { className: 'sc-memo-sec', style: { margin: '18px 0 8px' } },

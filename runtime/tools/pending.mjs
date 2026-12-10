@@ -176,6 +176,41 @@ function add(text, opt) {
   })
 }
 
+// 2026-12-10：超期自动扔掉。人点头是好规矩，但队列堆久了就没人看——
+// 所以给一条到期出口：N 天没人处理的候选改成 rejected（留档，不是真删）。
+// 必须能追：reason 写清「超期自动扔掉」，decidedBy 记 system:expire，队列文件先备份。
+function expireQueue(days, dryRun) {
+  const limit = Number(days) > 0 ? Number(days) : 30
+  withLock(() => {
+    const rows = read()
+    const now = Date.now()
+    const dead = []
+    for (const r of rows) {
+      if ((r.status || 'pending') !== 'pending') continue
+      const at = new Date(r.at || 0).getTime()
+      if (!at) continue
+      const age = Math.floor((now - at) / 86400000)
+      if (age >= limit) dead.push({ r, age })
+    }
+    if (!dead.length) { console.log(`没有超过 ${limit} 天的待审条目`); return }
+    if (dryRun) {
+      console.log(`[干跑] ${limit} 天以上没处理的有 ${dead.length} 条：`)
+      for (const d of dead.slice(0, 20)) console.log(`  ${d.r.id} · ${d.age} 天 · ${String(d.r.text).slice(0, 50)}`)
+      return
+    }
+    backupQueue()
+    for (const d of dead) {
+      d.r.status = 'rejected'
+      d.r.reason = `超期自动扔掉（${d.age} 天没人看，阈值 ${limit} 天）`
+      d.r.decidedAt = new Date().toISOString()
+      d.r.decidedBy = 'system:expire'
+    }
+    write(rows)
+    console.log(`超期扔掉 ${dead.length} 条（阈值 ${limit} 天）· 队列剩 ${rows.filter((x) => (x.status || 'pending') === 'pending').length} 条待审`)
+    for (const d of dead.slice(0, 10)) console.log(`  ✗ ${d.r.id} · ${d.age} 天 · ${String(d.r.text).slice(0, 46)}`)
+  })
+}
+
 function list(all) {
   const rows = read().filter((r) => all || r.status === 'pending')
   if (!rows.length) { console.log('待审队列空着'); return }
@@ -414,5 +449,6 @@ else if (cmd === 'accept' && opt.to) routeTo(opt.id || rest[0], opt.to, opt.sect
 else if (cmd === 'accept') decide(opt.id || rest[0], 'accepted', null, Number(opt.imp), whoami(opt), { tag: opt.tag, pointer: opt.pointer, force: opt.force })
 else if (cmd === 'reject') decide(rest[0], 'rejected', opt.reason, 0, whoami(opt))
 else if (cmd === 'stats') stats()
+else if (cmd === 'expire') expireQueue(Number(opt.days) || 30, rest.includes('--dry'))
 else if (cmd === 'suggest') setSuggest(opt.id || rest[0], opt.to, opt.why)
-else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] [--force] / reject <id> --reason "…" --by owner / suggest <id> --to X [--why …] / stats   （add 支持 --channel owner|agent|qq|web）')
+else console.log('用法: add / list [--all] / sections [--to facts|self|voices] / accept <id> --by owner [--to X --section Y] [--tag T] [--pointer T] [--force] / reject <id> --reason "…" --by owner / expire [--days 30] [--dry] / suggest <id> --to X [--why …] / stats   （add 支持 --channel owner|agent|qq|web）')
